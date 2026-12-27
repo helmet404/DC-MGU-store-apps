@@ -1,4 +1,11 @@
-# DC
+# DC and Movies
+
+Two apps for BMW iDrive, installed through the MGU Store from this one repository:
+
+- **DC**, an instrument cluster theme: the rest of this page.
+- **Movies**, a video player for films on a USB stick: see [Movies](#movies) below.
+
+## DC
 
 An instrument cluster theme for BMW iDrive 7, set up for a **330e (G20) plug-in hybrid**. It draws over the whole 1920x720 digital cluster:
 
@@ -50,7 +57,7 @@ Only one app should draw on the cluster. Uninstall any other cluster theme first
 
 ### 5. Install DC
 
-Add your repository as a source, `<your-github-user>/DC`, and install **DC**. It starts by itself. Its page on the center screen shows whether it is drawing on the cluster, the map, the drive mode and the tyre pressures in use, with **Next gauges** and **All settings** buttons.
+Add your repository as a source (`helmet404/DC-MGU-store-apps`, on its branch **main**), and install **DC**. It starts by itself. Its page on the center screen shows whether it is drawing on the cluster, the map, the drive mode and the tyre pressures in use, with **Next gauges** and **All settings** buttons.
 
 ### 6. Check the settings
 
@@ -75,7 +82,30 @@ A few things were built from other owners' research and need one look on your ca
 
 Uninstall DC from the Store. The stock cluster comes back.
 
-## Work on it on a Mac
+## Movies
+
+Plays films from a USB stick on the center screen (MKV, MP4, MOV, AVI, WebM, MPG and more, decoded with FFmpeg), with folders, resume, sound tracks and subtitles. What it does and how: [movies/apps/movies/README.md](movies/apps/movies/README.md).
+
+**Install.** Add this repository as a source in the Store as for DC, then install **Movies**. The Store first installs what it needs:
+
+| | From |
+|---|---|
+| **GPU renderer** (`idrive7-renderd` 2.1.19 or newer) | the source `cauliflowermossgrape/idrive7-apps`, which the Store has by default |
+| **Movies sound** (`movies-audio`), a small service that may play sound on the car's speakers | this repository |
+
+A new service starts at the next start of the head unit, so **restart the head unit once** after installing: until then films play without sound. The Store builds Movies on the car (about 24 MB to download).
+
+Movies already on the car from the idrive7-apps kit is the same app: the Store updates it when this repository has a newer version.
+
+**Update.** Movies has its own copy of the App Kit in `movies/kit`, apart from DC's, so a change for one app can't break the other. It is developed in the idrive7-apps folder and copied here:
+
+1. In idrive7-apps, change Movies and raise `"version"` in `apps/movies/app.json`.
+2. `sh movies/update.sh ~/idrive7-apps`
+3. Commit and push. On the car, update Movies from the Store.
+
+If the sound service changes, raise the version in `kit/movies-audio/component.json` too.
+
+## Work on DC on a Mac
 
 You need Python 3, Node.js, and Node 8 for the bench (the car runs Node 8.16.2): `nvm install 8`.
 
@@ -96,12 +126,15 @@ kit/              the MGU App Kit: runtime/ ships inside the app, tools/build.py
 tools/            bake_fonts.py (fonts from tools/fonts-src), shader_budget.js
 bench/            the Mac test bench
 docs/images/      the screenshot
-mgu-repo.json     tells the Store how to build the app
+movies/           the Movies app with its own kit, sound service and FFmpeg build script; update.sh copies it here
+mgu-repo.json     tells the Store what is here and how to build it
 ```
 
 ## Licences
 
 The kit is MIT ([kit/LICENSE](kit/LICENSE)). The Saira and Barlow fonts are SIL Open Font License 1.1 (`tools/fonts-src/Saira-OFL.txt`, `tools/fonts-src/OFL.txt`). Third-party notices ship with the app in [apps/dc/NOTICE](apps/dc/NOTICE).
+
+Movies' kit is MIT ([movies/LICENSE](movies/LICENSE)). FFmpeg in `movies/apps/movies/bin` is LGPL 2.1 or later: its licence, source and build settings are in [FFMPEG-LICENSE.md](movies/apps/movies/bin/FFMPEG-LICENSE.md).
 
 ## Use at your own risk
 

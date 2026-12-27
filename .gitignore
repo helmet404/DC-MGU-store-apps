@@ -1,0 +1,12 @@
+# BMW's SDK is never committed: the Store makes it on the car
+oap-sdk/
+# build output
+dist/
+*.mgu
+*.tgz
+__pycache__/
+*.pyc
+.DS_Store
+bench/.data/
+# FFmpeg's source and build tree (movies/third_party/ffmpeg/build.sh downloads it)
+movies/third_party/ffmpeg/build/

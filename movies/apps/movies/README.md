@@ -1,0 +1,112 @@
+# Movies
+
+By helmet404. A film player for the head unit: plug a USB stick into the car and play the films on it.
+
+## What it does
+
+- **Files**: every stick the unit has mounted (`/media/<label>`, read from `/proc/mounts`), its folders and
+  films, with each film's size and how far you got (a line under it, a check when you saw it to the end).
+  More than one stick: a list of sticks first. Hidden and system folders are left out; up to 3000 entries
+  per folder.
+- **Player**: the picture on the left, fitted with its aspect kept; on the right the film's name, its size,
+  codec and frame rate, the time, a seek bar (tap or drag), previous / back 30 s / play-pause / on 30 s /
+  next, the sound track and subtitles (each button goes to the next one the film has), and the volume
+  (0 to 200 %). Tap the picture to pause or play.
+- **Resume**: a film opens where it stopped (`data/resume.json`, the last 400 films); once played to the
+  end, it starts from the beginning. With *Then play the next film in the folder* it goes on to the next.
+- **While driving** (above 3 km/h), by default: no picture. The film pauses and goes on by itself when the
+  car stands, or (setting *While driving: Sound only*) its sound plays on without the picture. *While driving:
+  Picture and sound (for passengers)* plays on as when parked; the centre screen is in the driver's view, and
+  many countries forbid video there while the car moves.
+- Without touch routing, the HMI's buttons under the screen are the controls: Play / Pause, Back 30 s,
+  On 30 s and Next film on the Player page; Open, Previous, Next and Folder up on the Files page.
+
+## Formats
+
+FFmpeg 7.1.1 (`bin/ffmpeg`, `bin/ffprobe`, LGPL), built by `third_party/ffmpeg/build.sh` with what films
+need and nothing else:
+
+| | |
+|---|---|
+| Files | MKV / MK3D, MP4 / M4V, MOV, AVI / DivX / Xvid, WebM, MPG / MPEG / VOB, TS / M2TS / MTS, WMV / ASF, FLV / F4V, 3GP, OGV / OGM, RM / RMVB, DV, MXF, NUT, raw H.264 / HEVC / IVF |
+| Picture | H.264, HEVC (8 and 10 bit), VP6, VP8, VP9, MPEG-1 / 2, MPEG-4 Part 2 (DivX, Xvid), MS-MPEG4, H.263, WMV 1 / 2 / 3, VC-1, Theora, MJPEG, FLV / Sorenson, RealVideo 3 / 4, SVQ3, DV, ProRes |
+| Sound | AAC, AC-3, E-AC-3, DTS, MP3, MP2, Opus, Vorbis, FLAC, ALAC, TrueHD / MLP, WMA (and Pro), AMR, Cook (RealAudio), ADPCM, PCM (also DVD and Blu-ray); mixed down to stereo, 48 kHz |
+| Subtitles | a `.srt` beside the film (`Film.srt`, `Film.en.srt`, UTF-8 or Latin-1), or the film's own text subtitles (SRT, ASS / SSA, mov_text, WebVTT) |
+
+Not played: AV1 (not in this build: in software it is too slow for the unit's CPU), and picture subtitles
+(PGS from Blu-ray, VobSub from DVD). Films with DRM never play.
+
+The unit decodes in software on its CPU (Intel Apollo Lake, x86-64). The picture is scaled to the *Picture size*
+setting (720p by default) and the *Frame rate* cap (30 fps) before it reaches the renderer; 1080p HEVC or
+60 fps films may need *Faster decoding* or a smaller size. When decoding falls behind, frames are dropped
+to keep the picture with the sound, and the page says so.
+
+## How it works
+
+```
+USB stick ──> ffprobe (streams, size, rotation, interlacing)
+         ├──> ffmpeg: picture -> scaled I420 frames ──> /dev/shm/mgu-video-movies ──> GPU renderer (cv.video)
+         ├──> ffmpeg: sound -> 48 kHz S16 stereo ──> volume ──> mgu-pcm ──> ALSA (the car's media channel)
+         └──> ffmpeg: the film's subtitles -> SRT ──> drawn over the picture
+```
+
+- `usb.js`: sticks and folders. `MOVIES_ROOTS=/a:/b` (an environment variable) names the folders to list
+  instead (the emulator, a PC).
+- `player.js`: one `ffmpeg` for the picture and one for the sound, from the same point in the film. The
+  clock is the sound's (what the speakers played, from `mgu-pcm`), so the picture follows the sound; with no
+  sound it is the wall clock. Frames are queued (at most 24 MB) and shown at their time; late ones are
+  dropped. Seeking starts both again from the new point.
+- `mgvf.js`: the frame file the renderer reads (PROTOCOL.md *Video*: a 64-byte header, three I420 slots).
+  The renderer redraws by itself when a new frame is in it, so the app's own loop runs at 4 fps.
+- `audio.js`: the sound device (iDrive 7: `plug:smartx:CarLifeMedia_CF_48_STEREO`, iDrive 8:
+  `plug:smartx:MediaSink_AudioOut_Front_CF_48_COMBINED_STEREO_MULTICHANNEL`), played by `bin/mgu-pcm`
+  directly, else through the Movies sound service (`/run/mgu-pcm/pcm.sock`, `kit/movies-audio`). On iDrive 7 an
+  app's own user is refused ("No such device", seen in a car), so the car kit installs the service
+  (`/var/opt/mgu-movies-sound`, `mgu-app-install.sh movies-sound`).
+- `speakers.js`: on iDrive 7 the device is heard only while the car's audio manager has its source (CarLife's, 287)
+  connected to the main speakers (1024). Connected when a film plays, ended 5 s after it stops; when the driver picks
+  another source in the car, the film pauses. Test: `node kit/tools/test_movies_speakers.js`.
+- `subs.js`: SRT parsing, sidecar files, tags taken out.
+- The installer leaves app files without the right to run: the app copies `bin/` to its data folder and
+  makes the programs runnable there (`prepareBins`; `MOVIES_BIN=<folder>` uses programs from elsewhere).
+
+## Build
+
+```sh
+sh third_party/ffmpeg/build.sh      # once: apps/movies/bin/ (about 10 minutes; Docker or Podman)
+python3 kit/tools/build.py movies   # dist/movies@1.1.0.mgu
+```
+
+`build.sh` downloads FFmpeg's source (checked by SHA-256) and builds it in an Ubuntu 18.04 x86-64 container,
+so the programs need glibc 2.27 at most and nothing but libc, libm and libpthread. They are linked for the
+unit's loader, `/lib/ld-linux-x86-64.so.2`: the unit has no `/lib64`, and a program linked the usual way is
+"not found" there although the file exists. The app needs the GPU
+renderer (`idrive7-renderd` 2.1.19 or later, which can show video).
+
+Try it on the PC: `MOVIES_ROOTS=/path/to/films node kit/tools/emu.js movies` (the emulator shows the
+frames; there is no sound on the PC).
+
+## Tried on a car
+
+iDrive 7: the stick's films are listed and play with their picture (1.0.2).
+
+## Not yet tried on a car
+
+These are open until someone runs it in a car:
+
+- Sound since 1.1.0: through the service and the audio manager as above, tested off the car only. Whether the
+  car goes back to its own source by itself after a film is open as well. On iDrive 8 the media channel needs the
+  HMI's audio focus (DynamicMediaPlayer), which the app does not ask for yet.
+- How fast the unit decodes: the *Picture size* and *Frame rate* defaults may need to come down. The
+  programs run inside the app's own limits (`app.json`: `cpuLimit` 100, `memoryKB` 256 MB), and how the
+  unit applies `cpuLimit` (one core or a share of all) is not known.
+
+## Sources
+
+- The unit's USB mounts and audio devices: [IterioDev/car-apps](https://github.com/IterioDev/car-apps)
+  (`tools/iteriodev-drplay/usb-rw.sh`) and [issue 4](https://github.com/IterioDev/car-apps/issues/4).
+- The way of the sound on iDrive 7 (a service as `nobody` in the group `mgu_alsa`, source 287 to sink 1024): the notes
+  in [aurelmarius/bmw-test-apps](https://github.com/aurelmarius/bmw-test-apps); only the facts, no code of it is used.
+- Video players others made for the unit: [aurelmarius/bmw-test-apps](https://github.com/aurelmarius/bmw-test-apps)
+  (`native/emby-player`, `native/uxplay-mgu`), [mgu-store pull request 30](https://github.com/robertnisipeanu/mgu-store/pull/30),
+  and the [Bimmerpost thread on custom iDrive 7 apps](https://g20.bimmerpost.com/forums/showthread/2260780/custom-native-idrive-7-apps/page/18).
