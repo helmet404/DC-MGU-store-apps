@@ -1,0 +1,25 @@
+{
+  "name": "dc",
+  "version": "1.1.0",
+  "description": "An instrument cluster theme, set up for a 330e (G20) plug-in hybrid: a straight blue rev bar along the top (eDRIVE under it while the engine is off), the Waze map (or now playing) on the left with the speed limit sign and the drive mode, the speed and a big gear on the right beside two gauges the BC button cycles (boost and oil temperature, water temperature and oil pressure, hybrid charge and electric range; the hybrid view by itself in Electric mode), and a bottom row with range, fuel, a car whose tyres turn green or red with their pressure, the battery's charge and electric range, coolant and outside temperature.",
+  "main": "javascript/app.js",
+  "private": false,
+  "author": "custom",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=8.7.0"
+  },
+  "oapAppSettings": {
+    "maxDiskUsage": 20971520,
+    "cpuLimit": 60,
+    "memoryThresholdKB": 196608,
+    "priority": "PRIO_LOW",
+    "visibility": "FOREGROUND",
+    "latencyClass": "FOREGROUND",
+    "loggingId": "OAC3",
+    "userLoginRequired": false,
+    "backgroundPriority": 200,
+    "someipManifest": "manifest.json"
+  },
+  "mguAppStartType": "autostart"
+}

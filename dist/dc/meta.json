@@ -1,0 +1,28 @@
+{
+ "id": "dc",
+ "version": "1.1.0",
+ "title": "DC",
+ "native": [
+  "certmgr",
+  "codings",
+  "ecu",
+  "nare_logging",
+  "necemapaths",
+  "personalization",
+  "smrf-native-cpp",
+  "someip",
+  "wscpp-client"
+ ],
+ "kit": 1,
+ "optional": {
+  "de.bmw.powertrain.Powertrain": "the gear the cluster shows: a manual gearbox's only one",
+  "de.bmw.infotainment.displaydataserver.DisplayDataServer": "the gear in the cluster's display data (a G8x manual's)",
+  "de.bmw.infotainment.vehicle.Vehicle": "the car's pressure unit, for the tyre pressures",
+  "de.bmw.infotainment.misc.MDrive": "an M car's drive mode (M Setup's engine mode)",
+  "de.bmw.infotainment.vehicle.TPMS": "the tyre colours on the bottom row's car",
+  "de.bmw.body.Light": "the BC button cycling the gauges (the center screen's Next gauges still does)",
+  "de.bmw.dass.TrafficSignRecognition": "the speed limit sign (the car's own Speed Limit Info)",
+  "de.bmw.infotainment.hmi.hmimediastate.HmiMediaState": "now playing on the left while the map is off",
+  "de.bmw.infrastructure.VehicleCondition": "the car switching off: no new layer while it does (cluster-render's switch-off guard)"
+ }
+}

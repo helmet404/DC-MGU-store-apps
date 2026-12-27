@@ -1,0 +1,108 @@
+# DC
+
+An instrument cluster theme for BMW iDrive 7, set up for a **330e (G20) plug-in hybrid**. It draws over the whole 1920x720 digital cluster:
+
+- a straight blue rev bar along the top;
+- the Waze map on the left (or what is playing when the map is off), with the speed limit sign and the drive mode;
+- your speed and a big gear on the right, beside two gauges the BC button cycles: boost and oil temperature, then coolant and oil pressure, then hybrid charge and electric range;
+- a bottom row with range, fuel, a car whose tyres turn green or red against the car's target pressure, the battery's charge and electric range, coolant and outside temperature.
+
+![DC on the bench](docs/images/cluster-dc.png)
+
+The full description of what each part shows, and where it gets it from, is in [apps/dc/README.md](apps/dc/README.md).
+
+## What you need
+
+- A BMW with **iDrive 7** (the MGU head unit) and the **digital instrument cluster**, set up for the **MGU Store**.
+- A **GitHub account**. The Store installs apps from GitHub repositories ("sources"), and you sign in to it with GitHub.
+- **cluster-render** on the car, from the `robertnisipeanu/idrive-apps` Store source. DC draws on the cluster through it.
+- For the map: **waze-on-cluster 0.14.5 or newer**, and a cluster-render newer than 0.8.1. Without them DC shows what is playing in the map's place.
+
+## Install on the car
+
+### 1. Put this folder on GitHub
+
+The Store builds apps from a GitHub repository. It reads `mgu-repo.json` at the top of this folder to find the app in `apps/dc` and build it with `kit/tools/build.py`.
+
+```sh
+cd /Users/dhanesh/DC
+git init
+git add .
+git commit -m "DC theme"
+git branch -M main
+git remote add origin https://github.com/<your-github-user>/DC.git   # make an empty repository called DC on GitHub first
+git push -u origin main
+```
+
+`.gitignore` keeps `oap-sdk/` and `dist/` out of the repository. `oap-sdk/` here is a stub that only lets the build run on the Mac; the Store makes the real one on the car. Never ship a build made with the stub.
+
+### 2. Sign in on the car
+
+In the MGU Store, go to **Settings > Accounts > Sign in with GitHub** and scan the code with your phone.
+
+### 3. Install cluster-render (and Waze on the cluster)
+
+Add the source `robertnisipeanu/idrive-apps` and install **cluster-render**. For the map, also install **waze-on-cluster** (0.14.5 or newer).
+
+### 4. Remove other cluster themes
+
+Only one app should draw on the cluster. Uninstall any other cluster theme first, including an earlier **Rettilineo** build or **Cluster Themes Pro**. DC starts with the car, and so do they.
+
+### 5. Install DC
+
+Add your repository as a source, `<your-github-user>/DC`, and install **DC**. It starts by itself. Its page on the center screen shows whether it is drawing on the cluster, the map, the drive mode and the tyre pressures in use, with **Next gauges** and **All settings** buttons.
+
+### 6. Check the settings
+
+The defaults are set for a 330e: mph, °C and psi, red zone from 6,500 rpm, 40 L tank, the Waze map on, plug-in hybrid features on, and tyres red under the car's own target pressure. Change them under **All settings** on DC's page.
+
+## First drive: what to check
+
+A few things were built from other owners' research and need one look on your car. DC writes what it sees to its log, so each can be confirmed or fixed:
+
+- **Tyre target pressures.** The field that carries the target from iDrive's tyre pressure menu isn't documented. DC looks it up in the car's own description of the tyre pressure service. The center screen's **Tyres** line says "Car targets … front, … rear" when it found them, or "Car has sent no target yet: red under 29 psi". The log lines starting `tyre targets` and `tyre pressure members` show what the car has.
+- **XtraBoost.** The badge shows XTRABOOST for both codes the car might send for it. Each mode change is logged as `drive mode: XTRABOOST (code 28)`, so the log shows which code the car sends.
+- **Speed limit sign.** The log's first `speed limit event` lines show the car's raw signal.
+- **Oil pressure** reads "--" until its engine-unit IDs are known. They go in `config.dme.oilP` in `apps/dc/app.json`.
+
+## Update
+
+1. Change the files under `apps/dc/`.
+2. Raise `"version"` in `apps/dc/app.json` (for example 1.1.0 to 1.1.1). The Store offers an update only for a new version.
+3. Commit and push. On the car, update DC from the Store.
+
+## Uninstall
+
+Uninstall DC from the Store. The stock cluster comes back.
+
+## Work on it on a Mac
+
+You need Python 3, Node.js, and Node 8 for the bench (the car runs Node 8.16.2): `nvm install 8`.
+
+```sh
+python3 kit/tools/build.py dc                                       # build into dist/
+BENCH_NODE=~/.nvm/versions/node/v8.17.0/bin/node node bench/server.js   # run it, then open http://localhost:8078
+python3 -m pip install pillow && python3 tools/bake_fonts.py        # only after changing the fonts
+```
+
+The bench runs the real build in a stand-in head unit against a fake cluster-render. It shows the cluster with the app's real pixels and shaders, the center screen and its settings, signal sliders, and buttons for the 330e's drive modes. It rebuilds and restarts when a file changes, and checks every shader against what has run or failed on cars (`tools/shader_budget.js`), warning in its log. Set `BENCH_PORT` to use another port. For the map on the bench, also run `node bench/fake-waze.js bench/.data/waze --state showing --target panel` and start the bench with `WAZE_STATUS=$PWD/bench/.data/waze/status.json`. More in [bench/README.md](bench/README.md).
+
+## Folder layout
+
+```
+apps/dc/          the theme: app.json (signals, settings, config), main.js and the dc_*.js files, fonts in assets/
+shared/           code the build copies into the app (cluster-render client, Waze, BC button, switch-off guard)
+kit/              the MGU App Kit: runtime/ ships inside the app, tools/build.py builds it (MIT, kit/LICENSE)
+tools/            bake_fonts.py (fonts from tools/fonts-src), shader_budget.js
+bench/            the Mac test bench
+docs/images/      the screenshot
+mgu-repo.json     tells the Store how to build the app
+```
+
+## Licences
+
+The kit is MIT ([kit/LICENSE](kit/LICENSE)). The Saira and Barlow fonts are SIL Open Font License 1.1 (`tools/fonts-src/Saira-OFL.txt`, `tools/fonts-src/OFL.txt`). Third-party notices ship with the app in [apps/dc/NOTICE](apps/dc/NOTICE).
+
+## Use at your own risk
+
+This is an unofficial app. It is not made, approved or supported by BMW. Installing apps that don't come from BMW is at your own risk and may affect your warranty. The readouts are for information only: always follow BMW's own warnings, and don't change settings while driving.
