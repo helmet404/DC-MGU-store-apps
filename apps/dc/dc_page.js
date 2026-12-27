@@ -26,7 +26,7 @@ class DcPage {
         // the title, with the theme's stripe: blue running into red
         cv.fillRect(60, 54, 120, 6, '#1ab4f8');
         cv.fillRect(180, 54, 40, 6, '#fd2228');
-        txt('DC', 60, 120, 54, t.text);
+        txt('DC cluster themes', 60, 120, 54, t.text);
         txt('Instrument cluster theme', 60, 160, 26, t.dim);
 
         const rows = [

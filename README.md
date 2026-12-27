@@ -1,11 +1,11 @@
-# DC and Movies
+# DC cluster themes and Movies
 
 Two apps for BMW iDrive, installed through the MGU Store from this one repository:
 
-- **DC**, an instrument cluster theme: the rest of this page.
+- **DC cluster themes** (DC for short, `apps/dc`), an instrument cluster theme: the rest of this page.
 - **Movies**, a video player for films on a USB stick: see [Movies](#movies) below.
 
-## DC
+## DC cluster themes
 
 An instrument cluster theme for BMW iDrive 7, set up for a **330e (G20) plug-in hybrid**. It draws over the whole 1920x720 digital cluster:
 
@@ -14,7 +14,7 @@ An instrument cluster theme for BMW iDrive 7, set up for a **330e (G20) plug-in 
 - your speed and a big gear on the right, beside two gauges the BC button cycles: boost and oil temperature, then coolant and oil pressure, then hybrid charge and electric range;
 - a bottom row with range, fuel, a car whose tyres turn green or red against the car's target pressure, the battery's charge and electric range, coolant and outside temperature.
 
-![DC on the bench](docs/images/cluster-dc.png)
+![DC cluster themes on the bench](docs/images/cluster-dc.png)
 
 The full description of what each part shows, and where it gets it from, is in [apps/dc/README.md](apps/dc/README.md).
 
@@ -55,9 +55,9 @@ Add the source `robertnisipeanu/idrive-apps` and install **cluster-render**. For
 
 Only one app should draw on the cluster. Uninstall any other cluster theme first, including an earlier **Rettilineo** build or **Cluster Themes Pro**. DC starts with the car, and so do they.
 
-### 5. Install DC
+### 5. Install DC cluster themes
 
-Add your repository as a source (`helmet404/DC-MGU-store-apps`, on its branch **main**), and install **DC**. It starts by itself. Its page on the center screen shows whether it is drawing on the cluster, the map, the drive mode and the tyre pressures in use, with **Next gauges** and **All settings** buttons.
+Add your repository as a source (`helmet404/DC-MGU-store-apps`, on its branch **main**), and install **DC cluster themes**. It starts by itself. Its page on the center screen shows whether it is drawing on the cluster, the map, the drive mode and the tyre pressures in use, with **Next gauges** and **All settings** buttons.
 
 ### 6. Check the settings
 
@@ -75,12 +75,12 @@ A few things were built from other owners' research and need one look on your ca
 ## Update
 
 1. Change the files under `apps/dc/`.
-2. Raise `"version"` in `apps/dc/app.json` (for example 1.1.0 to 1.1.1). The Store offers an update only for a new version.
-3. Commit and push. On the car, update DC from the Store.
+2. Raise `"version"` in `apps/dc/app.json` (for example 1.1.1 to 1.1.2). The Store offers an update only for a new version.
+3. Commit and push. On the car, update **DC cluster themes** from the Store.
 
 ## Uninstall
 
-Uninstall DC from the Store. The stock cluster comes back.
+Uninstall **DC cluster themes** from the Store. The stock cluster comes back.
 
 ## Movies
 
