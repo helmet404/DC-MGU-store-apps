@@ -2,7 +2,7 @@
   "id": "dc",
   "title": "DC cluster themes",
   "description": "An instrument cluster theme, set up for a 330e (G20) plug-in hybrid: a straight blue rev bar along the top (eDRIVE under it while the engine is off), the Waze map (or now playing) on the left with the speed limit sign and the drive mode, the speed and a big gear on the right beside two gauges the BC button cycles (boost and oil temperature, water temperature and oil pressure, hybrid charge and electric range; the hybrid view by itself in Electric mode), and a bottom row with range, fuel, a car whose tyres turn green or red with their pressure, the battery's charge and electric range, coolant and outside temperature.",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "vendor": "custom",
   "loggingId": "OAC3",
   "autostart": true,
@@ -66,8 +66,8 @@
       "ExteriorTemperature": "s"
     },
     "de.bmw.body.Light": {
-      "IndicatorSteeringColumn": "rs",
-      "IndicatorSteeringColumnComplete": "rs",
+      "IndicatorSteeringColumn": "s",
+      "IndicatorSteeringColumnComplete": "s",
       "_optional": "the BC button cycling the gauges (the center screen's Next gauges still does)"
     },
     "de.bmw.dass.TrafficSignRecognition": {
