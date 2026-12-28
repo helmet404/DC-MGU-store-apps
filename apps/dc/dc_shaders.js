@@ -5,12 +5,15 @@
  *
  *   plate    the whole 1920x720 backdrop, opaque black: the rev bar's unlit track (navy, the red zone dim red, a divider
  *            each thousand), the diagonal red / blue stripe, the speed block's frame with its light beams, the gear box,
- *            the gauge panel, the drive mode badge, the lines, and two see-through cuts: the Waze map's window (while
- *            u_map.x is 1, soft at its edges) and BMW's gear block in the bottom strip (always). Changes only with the
- *            redline or the map, so it costs the GPU next to nothing once drawn.
+ *            the gauge panel, the drive mode badge, the lines, the now playing card's plate over the map (while u_map.y is
+ *            1), and see-through cuts: the Waze map's window (while u_map.x is 1, soft at its edges), BMW's own map
+ *            where that window meets the KOMBI's map slot u_oem (while u_map.z is 1: Waze not connected), and BMW's gear
+ *            block in the bottom strip (always). The frame steps round the KOMBI's warning-light box, the parking brake's (dc_geometry.js TELLTALE).
+ *            Changes only with the redline, the map or the card, so it costs the GPU next to nothing once drawn.
  *   rev      the lit part of the rev bar: cyan from 0 to the revs, red in the red zone, all red at the shift flash, a white
  *            edge with a glow at the revs. Moved every frame the revs change.
- *   gauges   the two gauge rows' 8-segment bars: lit blue up to the reading (red past its warning), outlined empty after.
+ *   gauges   the gauge rows' 8-segment bars (two rows, or three in the power view): lit blue up to the reading (red past
+ *            its warning), outlined empty after.
  *   bottom   the fuel bar (8 segments, red at the last one) and the car seen from above, its tyres grey (no reading),
  *            green (fine) or red (under the warning pressure).
  *
@@ -53,6 +56,8 @@ float edge(float d, float w) { return clamp(w * 0.5 + 0.5 - abs(d), 0.0, 1.0); }
 float fill(float d) { return clamp(0.5 - d, 0.0, 1.0); }
 // a soft glow outside a shape, falling off over w px
 float glow(float d, float w) { return d > 0.0 ? exp(-d * d / (w * w)) : 0.0; }
+// signed distance to a box centred on c with half sizes h and corner radius r
+float rbox(vec2 p, vec2 c, vec2 h, float r) { vec2 q = abs(p - c) - h + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
 `;
 
 const CYAN = 'vec3(0.10, 0.72, 1.0)';
@@ -61,15 +66,18 @@ const RED = 'vec3(1.0, 0.16, 0.22)';
 /* ---------------------------------------------------------------- plate */
 
 function plate() {
-    const R = G.REV, S = G.STRIPE, M = G.MODE, L = G.LINES, B = G.BOTTOM, MP = G.MAP;
+    const R = G.REV, S = G.STRIPE, M = G.MODE, L = G.LINES, B = G.BOTTOM, MP = G.MAP, NP = G.NP_CARD;
     const mapPoly = [[MP.x, MP.y], [S.xAt(MP.y), MP.y], [S.xAt(S.y1), S.y1], [MP.x, S.y1]];
     return `// DC's backdrop (dc_shaders.js plate): see the file's header.
 ${COMMON}
-uniform vec4 u_map;      // 1 while Waze's map shows in its window, 0, 0, 0
-uniform vec4 u_cfg;      // the red zone's start (thousands), 0, 0, 0
+uniform vec4 u_map;      // 1 while Waze's map shows in its window, 1 while the now playing card shows over it,
+                         // 1 while BMW's own map shows through it (Waze not connected), 0
+uniform vec4 u_oem;      // BMW's map area on the panel (the KOMBI's map slot): x0, y0, x1, y1
+uniform vec4 u_cfg;      // the red zone's start (thousands), 1 for the three-row gauges, 0, 0
 
 ${polyFn('dRev', R.poly)}
-${polyFn('dFrame', G.FRAME)}
+${polyFn('dFrameA', G.FRAME_A)}
+${polyFn('dFrameB', G.FRAME_B)}
 ${polyFn('dGear', G.GEAR.poly)}
 ${polyFn('dGauges', G.GAUGES.poly)}
 ${polyFn('dMode', M.poly)}
@@ -85,6 +93,13 @@ void main() {
     // the map's window: see-through while the map shows, soft along its top and left edges
     float dm = dMap(p);
     if (u_map.x > 0.5 && dm < 0.0) a = 1.0 - clamp(-dm / ${f(MP.fade)}, 0.0, 1.0);
+    // BMW's own map in its place while Waze isn't connected: see-through where the window and the KOMBI's map slot
+    // overlap (the rest of the window stays covered, the stock dials beside the slot with it)
+    if (u_map.z > 0.5 && dm < 0.0) {
+        float dr = max(max(u_oem.x - p.x, p.x - u_oem.z), max(u_oem.y - p.y, p.y - u_oem.w));
+        float d2 = max(dm, dr);
+        if (d2 < 0.0) a = 1.0 - clamp(-d2 / ${f(MP.fade)}, 0.0, 1.0);
+    }
 
     // the rev bar's unlit track
     if (p.y < ${f(R.bot + 24)}) {
@@ -114,8 +129,8 @@ void main() {
     }
 
     // the speed block's frame: deep navy, light beams leaning with it, a cyan rim with a glow
-    if (p.x > ${f(G.FRAME[5][0] - 20)} && p.y > ${f(G.FRAME[0][1] - 20)} && p.y < ${f(G.FRAME[4][1] + 20)}) {
-        float d = dFrame(p);
+    if (p.x > ${f(G.FRAME.x0 - 20)} && p.y > ${f(G.FRAME.y0 - 20)} && p.y < ${f(G.FRAME.y1 + 20)}) {
+        float d = min(dFrameA(p), dFrameB(p));
         float beam = p.x + (p.y - 150.0) * ${f(G.SLANT)};
         float b1 = smoothstep(60.0, 0.0, abs(beam - 1730.0)) * 0.55 + smoothstep(26.0, 0.0, abs(beam - 1812.0)) * 0.35;
         float sky = smoothstep(560.0, 150.0, p.y);
@@ -136,7 +151,9 @@ void main() {
         float dk = dGauges(p);
         over(c, a, vec3(0.0, 0.02, 0.065), fill(dk) * 0.92);
         over(c, a, ${CYAN}, edge(dk, 2.0) * 0.85);
-        over(c, a, vec3(0.20, 0.55, 0.85), edge(p.y - ${f(G.GAUGES.split)}, 1.4) * fill(dk + 10.0) * 0.6);
+        // the lines between its rows: one for two rows, two for the three-row view (u_cfg.y 1)
+        float sp = u_cfg.y > 0.5 ? max(edge(p.y - ${f(G.GAUGES.split3[0])}, 1.4), edge(p.y - ${f(G.GAUGES.split3[1])}, 1.4)) : edge(p.y - ${f(G.GAUGES.split)}, 1.4);
+        over(c, a, vec3(0.20, 0.55, 0.85), sp * fill(dk + 10.0) * 0.6);
     }
 
     // the drive mode badge: dark inside, its rim blue on the left fading to red on the right
@@ -147,6 +164,14 @@ void main() {
         over(c, a, mix(vec3(0.0, 0.03, 0.08), vec3(0.08, 0.0, 0.03), t), fill(d));
         over(c, a, rim, glow(d, 8.0) * 0.5);
         over(c, a, mix(vec3(0.5, 0.9, 1.0), vec3(1.0, 0.45, 0.5), t), edge(d, 2.6));
+    }
+
+    // the now playing card over the map's bottom left: a dark plate with a soft cyan rim
+    if (u_map.y > 0.5 && p.x < ${f(NP.x + NP.w + 20)} && p.y > ${f(NP.y - 20)} && p.y < ${f(NP.y + NP.h + 20)}) {
+        float dc = rbox(p, ${v2([NP.x + NP.w / 2, NP.y + NP.h / 2])}, ${v2([NP.w / 2, NP.h / 2])}, ${f(NP.r)});
+        over(c, a, vec3(0.0, 0.025, 0.07), fill(dc) * 0.94);
+        over(c, a, ${CYAN}, glow(dc, 6.0) * 0.25);
+        over(c, a, vec3(0.30, 0.70, 1.0), edge(dc, 1.6) * 0.8);
     }
 
     // the lines under the map (blue, fading in from the left) and under the block (red, fading to violet)
@@ -210,41 +235,43 @@ void main() {
 /* ---------------------------------------------------------------- gauges */
 
 function gauges() {
-    const K = G.GAUGES, rows = K.rows;
-    const row = (i) => {
-        const r = rows[i];
-        return `    {
-        float y0 = ${f(r.barY0)}, y1 = ${f(r.barY1)};
-        float xb = p.x + (p.y - y1) * ${f(G.SLANT)};           // x along the bar's bottom line
-        float t = (xb - ${f(r.l)}) / ${f(r.r - r.l)};
-        float seg = floor(t * ${f(K.segs)});
-        float u = (t * ${f(K.segs)} - seg) * ${f((r.r - r.l) / K.segs)};
-        float inX = clamp(u - ${f(K.gap / 2)}, 0.0, 1.0) * clamp(${f((r.r - r.l) / K.segs - K.gap / 2)} - u, 0.0, 1.0);
-        float inY = clamp(p.y - y0 + 0.5, 0.0, 1.0) * clamp(y1 - p.y + 0.5, 0.0, 1.0);
-        float inside = inX * inY * step(0.0, t) * step(t, 1.0);
-        float rim = max(clamp(1.3 - abs(u - ${f(K.gap / 2)}), 0.0, 1.0), clamp(1.3 - abs(u - ${f((r.r - r.l) / K.segs - K.gap / 2)}), 0.0, 1.0));
-        rim = max(rim, max(clamp(1.3 - abs(p.y - y0), 0.0, 1.0), clamp(1.3 - abs(p.y - y1), 0.0, 1.0)));
-        float onSeg = step(${f(K.gap / 2 - 1)}, u) * step(u, ${f((r.r - r.l) / K.segs - K.gap / 2 + 1)}) * step(y0 - 1.0, p.y) * step(p.y, y1 + 1.0) * step(0.0, t) * step(t, 1.0);
-        float n = u_v.${'xy'[i]} < 0.0 ? 0.0 : floor(clamp(u_v.${'xy'[i]}, 0.0, 1.0) * ${f(K.segs)} + 0.5);
-        float lit = step(seg + 0.5, n);
-        bool warn = u_w.${'xy'[i]} > 0.5;
-        float vv = clamp((p.y - y0) / (y1 - y0), 0.0, 1.0);
-        vec3 k = warn ? mix(vec3(1.0, 0.45, 0.45), vec3(0.85, 0.06, 0.12), vv) : mix(vec3(0.35, 0.72, 1.0), vec3(0.05, 0.36, 0.95), vv);
-        over(c, a, k, inside * lit);
-        over(c, a, vec3(0.62, 0.74, 0.88), rim * onSeg * (1.0 - lit) * 0.85);
-    }
-`;
-    };
+    const K = G.GAUGES;
+    // one call of bar() per row: its geometry as constants, its reading and warning from the uniforms
+    const call = (r, i) => `        bar(p, ${f(r.barY0)}, ${f(r.barY1)}, ${f(r.l)}, ${f(r.r)}, u_val.${'xyz'[i]}, u_warn.${'xyz'[i]}, c, a);\n`;
     return `// DC's gauge bars (dc_shaders.js gauges): see the file's header.
 ${COMMON}
-uniform vec4 u_v;        // the two readings 0..1 (below 0: none), 0, 0
-uniform vec4 u_w;        // 1 while that reading is past its warning, 0, 0, 0
+uniform vec4 u_val;      // the readings 0..1 (below 0: none), rows 1..3, 0
+uniform vec4 u_warn;     // 1 while that reading is past its warning, rows 1..3; w: 1 for the three-row view
+
+// one 8-segment bar, its segments leaning with the block; l and r along its bottom line
+void bar(vec2 p, float y0, float y1, float l, float r, float val, float warn, inout vec3 c, inout float a) {
+    float sw = (r - l) / ${f(K.segs)};
+    float xb = p.x + (p.y - y1) * ${f(G.SLANT)};
+    float t = (xb - l) / (r - l);
+    float seg = floor(t * ${f(K.segs)});
+    float u = (t * ${f(K.segs)} - seg) * sw;
+    float inX = clamp(u - ${f(K.gap / 2)}, 0.0, 1.0) * clamp(sw - ${f(K.gap / 2)} - u, 0.0, 1.0);
+    float inY = clamp(p.y - y0 + 0.5, 0.0, 1.0) * clamp(y1 - p.y + 0.5, 0.0, 1.0);
+    float inside = inX * inY * step(0.0, t) * step(t, 1.0);
+    float rim = max(clamp(1.3 - abs(u - ${f(K.gap / 2)}), 0.0, 1.0), clamp(1.3 - abs(u - sw + ${f(K.gap / 2)}), 0.0, 1.0));
+    rim = max(rim, max(clamp(1.3 - abs(p.y - y0), 0.0, 1.0), clamp(1.3 - abs(p.y - y1), 0.0, 1.0)));
+    float onSeg = step(${f(K.gap / 2 - 1)}, u) * step(u, sw - ${f(K.gap / 2 - 1)}) * step(y0 - 1.0, p.y) * step(p.y, y1 + 1.0) * step(0.0, t) * step(t, 1.0);
+    float n = val < 0.0 ? 0.0 : floor(clamp(val, 0.0, 1.0) * ${f(K.segs)} + 0.5);
+    float lit = step(seg + 0.5, n);
+    float vv = clamp((p.y - y0) / (y1 - y0), 0.0, 1.0);
+    vec3 k = warn > 0.5 ? mix(vec3(1.0, 0.45, 0.45), vec3(0.85, 0.06, 0.12), vv) : mix(vec3(0.35, 0.72, 1.0), vec3(0.05, 0.36, 0.95), vv);
+    over(c, a, k, inside * lit);
+    over(c, a, vec3(0.62, 0.74, 0.88), rim * onSeg * (1.0 - lit) * 0.85);
+}
 
 void main() {
     vec2 p = v_uv * u_size + u_org.xy;
     vec3 c = vec3(0.0);
     float a = 0.0;
-${row(0)}${row(1)}    gl_FragColor = vec4(c, a);
+    if (u_warn.w > 0.5) {
+${K.rows3.map(call).join('')}    } else {
+${K.rows.map(call).join('')}    }
+    gl_FragColor = vec4(c, a);
 }
 `;
 }

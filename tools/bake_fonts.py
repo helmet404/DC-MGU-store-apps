@@ -268,8 +268,9 @@ DC_FONTS = [
     ('dc_small', 'Saira-Italic[wdth,wght].ttf', 28, UPPER + LOWER + '°/% ', 0, [500, 100]),
     ('dc_np_title', 'BarlowSemiCondensed-SemiBold.ttf', 46, ''.join(chr(i) for i in range(32, 127))),
     ('dc_np_small', 'Barlow-Medium.ttf', 30, ''.join(chr(i) for i in range(32, 127))),
-    # the speed limit sign (shared/limit_sign.js paintSign): the US SPEED LIMIT sign's words and number, the round sign's
-    ('dc_sign_word', 'BarlowSemiCondensed-SemiBold.ttf', 17, 'SPEEDLIMT'),
+    ('dc_np_mini', 'Barlow-Medium.ttf', 24, ''.join(chr(i) for i in range(32, 127))),   # the now playing card's artist and times
+    # the speed limit sign (dc_sign.js paintSign): the US SPEED LIMIT and Canadian MAXIMUM signs' words and number, the round sign's
+    ('dc_sign_word', 'BarlowSemiCondensed-SemiBold.ttf', 17, 'SPEEDLIMTAXUkm/h'),
     ('dc_sign_num', 'BarlowSemiCondensed-SemiBold.ttf', 50, DIGITS),
     ('dc_sign_round', 'BarlowSemiCondensed-SemiBold.ttf', 44, DIGITS),
     ('dc_sign_num3', 'BarlowSemiCondensed-SemiBold.ttf', 34, DIGITS),

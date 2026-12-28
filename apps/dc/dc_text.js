@@ -236,6 +236,32 @@ function battery(s, x, y, w, h, frac, c, fillC) {
     s.poly([[cx - 2, cy + h * 0.34], [cx + 5, cy - 1], [cx, cy - 1]], [8, 14, 24, 255]);
 }
 
+/**
+ * Cruise control's symbol, as on BMW's cluster: a speedometer arc with its needle; with an arrow over the needle's end
+ * for cruise control and ACC, or a bar across (limiter) for the speed limiter.
+ */
+function cruiseIcon(s, x, y, w, h, limiter, c) {
+    const cx = x + w / 2, cy = y + h * 0.62, r = Math.min(w, h * 1.6) * 0.42;
+    // the arc, from 200 to -20 degrees, in short strokes
+    const a0 = Math.PI * 1.11, a1 = -Math.PI * 0.11, n = 18;
+    for (let i = 0; i < n; i++) {
+        const t0 = a0 + (a1 - a0) * i / n, t1 = a0 + (a1 - a0) * (i + 1) / n;
+        s.line(cx + Math.cos(t0) * r, cy - Math.sin(t0) * r, cx + Math.cos(t1) * r, cy - Math.sin(t1) * r, 3.2, c);
+    }
+    // the needle, to about 1 o'clock
+    const an = Math.PI * 0.32;
+    s.line(cx, cy, cx + Math.cos(an) * r * 0.78, cy - Math.sin(an) * r * 0.78, 3.4, c);
+    s.circle(cx, cy, 4, c);
+    if (limiter) {
+        // a bar under the arc: the limit the needle stops at
+        s.rect(x + w * 0.12, y + h * 0.86, w * 0.76, 3.4, c);
+    } else {
+        // an arrow head at the arc's right end, pointing on round it
+        const ae = a1, ex = cx + Math.cos(ae) * r, ey = cy - Math.sin(ae) * r;
+        s.poly([[ex - 7, ey - 2], [ex + 7, ey - 2], [ex, ey + 8]], c);
+    }
+}
+
 /** A song's text for the baked fonts: accents dropped, curly quotes and dashes made plain, anything else left out. */
 function ascii(v) {
     let t = String(v === undefined || v === null ? '' : v);
@@ -244,4 +270,4 @@ function ascii(v) {
         .replace(/[–—]/g, '-').replace(/…/g, '...').replace(/[^\x20-\x7e]/g, '').replace(/\s+/g, ' ').trim();
 }
 
-module.exports = { Surface, measure, cell, fit, font, flag, fuelPump, coolant, battery, ascii };
+module.exports = { Surface, measure, cell, fit, font, flag, fuelPump, coolant, battery, cruiseIcon, ascii };

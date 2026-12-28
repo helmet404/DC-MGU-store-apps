@@ -1,7 +1,7 @@
 'use strict';
 /**
- * DC's center screen: what the theme is doing and why not, the readings it shows, and two buttons: Next gauges
- * (what the BC button does) and All settings (the kit's own settings list, app.json "settings"). Drawn once a second while
+ * DC's center screen: what the theme is doing and why not, the readings it shows, and three buttons: BMW cluster / DC
+ * (the theme off or on), Next gauges (what the BC button does) and All settings (the kit's own settings list, app.json "settings"). Drawn once a second while
  * the screen is open; the theme itself runs whether or not it is.
  */
 const W = 1600, H = 520;
@@ -15,6 +15,8 @@ class DcPage {
     start() {
         const { ui } = this.ctx;
         ui.onClick('BTN_VIEW', () => { this.cluster.nextView('center screen'); return this.render(); });
+        // DC on the cluster, or BMW's own: the setting "Custom cluster theme" (the cluster follows its change)
+        ui.onClick('BTN_THEME', () => { this.ctx.settings.set('themeOn', !this.cluster.themeOn()); return this.render(); });
         this.ctx.loop('MAIN', 1, () => this.render());
     }
 

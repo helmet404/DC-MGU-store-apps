@@ -10,9 +10,11 @@ Two apps for BMW iDrive, installed through the MGU Store from this one repositor
 An instrument cluster theme for BMW iDrive 7, set up for a **330e (G20) plug-in hybrid**. It draws over the whole 1920x720 digital cluster:
 
 - a straight blue rev bar along the top;
-- the Waze map on the left (or what is playing when the map is off), with the speed limit sign and the drive mode;
-- your speed and a big gear on the right, beside two gauges the BC button cycles: boost and oil temperature, then coolant and oil pressure, then hybrid charge and electric range;
-- a bottom row with range, fuel, a car whose tyres turn green or red against the car's target pressure, the battery's charge and electric range, coolant and outside temperature.
+- the Waze map on the left (BMW's own map when Waze isn't connected), with the speed limit sign (UK, European, US or Canadian), the drive mode, and now playing with an album tile;
+- the cruise control or speed limiter, your speed and a big gear on the right, beside gauges the BC button cycles: boost and oil temperature, then coolant and oil pressure, then boost, torque and power;
+- a bottom row with range and fuel %, a fuel bar, a car whose tyres turn green or red against the car's target pressure, the battery's charge and electric range (learnt from your own driving), coolant and outside temperature.
+
+**Custom cluster theme** in the settings (or **BMW cluster / DC** on DC's page) switches it off for BMW's own cluster. During a warning, such as a speed camera alert, the car shows its own cluster screens; no app can draw over those, and DC comes back when the warning goes.
 
 ![DC cluster themes on the bench](docs/images/cluster-dc.png)
 
@@ -61,7 +63,7 @@ Add your repository as a source (`helmet404/DC-MGU-store-apps`, on its branch **
 
 ### 6. Check the settings
 
-The defaults are set for a 330e: mph, °C and psi, red zone from 6,500 rpm, 40 L tank, the Waze map on, plug-in hybrid features on, and tyres red under the car's own target pressure. Change them under **All settings** on DC's page.
+The defaults are set for a 330e: mph, °C and psi, UK speed limit signs, red zone from 6,500 rpm, 40 L tank, the Waze map on, plug-in hybrid features on, and tyres red under the car's own target pressure. Change them under **All settings** on DC's page.
 
 ## First drive: what to check
 
@@ -70,6 +72,9 @@ A few things were built from other owners' research and need one look on your ca
 - **Tyre target pressures.** The field that carries the target from iDrive's tyre pressure menu isn't documented. DC looks it up in the car's own description of the tyre pressure service. The center screen's **Tyres** line says "Car targets … front, … rear" when it found them, or "Car has sent no target yet: red under 29 psi". The log lines starting `tyre targets` and `tyre pressure members` show what the car has.
 - **XtraBoost.** The badge shows XTRABOOST for both codes the car might send for it. Each mode change is logged as `drive mode: XTRABOOST (code 28)`, so the log shows which code the car sends.
 - **Speed limit sign.** The log's first `speed limit event` lines show the car's raw signal.
+- **Cruise control and the speed limiter.** Built from the cluster's display data codes. Each change is logged as `cruise raw: …`, so the log shows what the car sends if one looks wrong.
+- **BMW's own map** (when Waze isn't connected) shows through where the KOMBI puts its map. If it sits offset, change `config.stockMap` in `apps/dc/app.json`.
+- **Electric range** starts at 22 mi on a full charge and learns from your engine-off driving. The log's `electric range:` lines show what it has learnt.
 - **Oil pressure** reads "--" until its engine-unit IDs are known. They go in `config.dme.oilP` in `apps/dc/app.json`.
 
 ## Update

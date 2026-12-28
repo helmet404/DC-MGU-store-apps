@@ -191,7 +191,11 @@ class Car {
             if (tick && !this.demoActive) this._emit(this.live, this.lastCar);
         };
         const watches = {};
-        const add = (iface, field, fn) => { (watches[iface] = watches[iface] || {})[field] = fn; };
+        // a field asked for twice (a group's and the app's own extra) gets both handlers, the group's first
+        const add = (iface, field, fn) => {
+            const w = (watches[iface] = watches[iface] || {}), prev = w[field];
+            w[field] = prev ? (v) => { prev(v); fn(v); } : fn;
+        };
         if (groups.includes('rpm')) add('de.bmw.infotainment.vehicle.CDS', 'statusEngineSpeed2', (v) => put('rpm', sc('rpm', v.actualValueRPMEngineCrankshaft), true));
         if (groups.includes('temps')) add('de.bmw.infotainment.vehicle.CDS', 'statusEngineTemperature', (v) => { put('coolant', sc('temp', v.temperatureEngineDrive)); put('oil', sc('temp', v.temperatureEngineOilDrive)); });
         if (groups.includes('speed')) add('de.bmw.infotainment.vehicle.Vehicle2', 'statusCarSpeed2', (v) => put('speed', sc('speed', v.speedVehicleCentreOfGravity), true));

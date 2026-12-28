@@ -1,8 +1,8 @@
 {
   "id": "dc",
   "title": "DC cluster themes",
-  "description": "An instrument cluster theme, set up for a 330e (G20) plug-in hybrid: a straight blue rev bar along the top (eDRIVE under it while the engine is off), the Waze map (or now playing) on the left with the speed limit sign and the drive mode, the speed and a big gear on the right beside two gauges the BC button cycles (boost and oil temperature, water temperature and oil pressure, hybrid charge and electric range; the hybrid view by itself in Electric mode), and a bottom row with range, fuel, a car whose tyres turn green or red with their pressure, the battery's charge and electric range, coolant and outside temperature.",
-  "version": "1.1.2",
+  "description": "An instrument cluster theme, set up for a 330e (G20) plug-in hybrid: a straight blue rev bar along the top (eDRIVE under it while the engine is off), the Waze map on the left with now playing and its album tile, the speed limit sign (UK, European, US or Canadian) and the drive mode, the cruise control or speed limiter, the speed and a big gear on the right beside gauges the BC button cycles (boost and oil temperature, water temperature and oil pressure, boost, torque and power), and a bottom row with range, fuel, a car whose tyres turn green or red with their pressure, the battery's charge and electric range, coolant and outside temperature. It can be switched off for BMW's own cluster.",
+  "version": "1.2.0",
   "vendor": "custom",
   "loggingId": "OAC3",
   "autostart": true,
@@ -23,7 +23,8 @@
     },
     "de.bmw.infotainment.drivingexcitement.FES": {
       "statusSwitchDriveDynamicSport2": "rs",
-      "statusFESVehicleDynamicSwitchHMI": "rs"
+      "statusFESVehicleDynamicSwitchHMI": "rs",
+      "statusActualValueTorque2": "rs"
     },
     "de.bmw.infrastructure.VehicleInformation": {
       "statusGearboxDrive": "s",
@@ -34,7 +35,7 @@
       "dataDisplayGearboxSecure": "s"
     },
     "de.bmw.infotainment.displaydataserver.DisplayDataServer": {
-      "_optional": "the gear in the cluster's display data (a G8x manual's)",
+      "_optional": "the cruise control and speed limiter, and the gear in the cluster's display data (a G8x manual's)",
       "functionalLibraryData": "rs"
     },
     "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
@@ -94,6 +95,10 @@
       "title": "DC cluster themes",
       "buttons": [
         [
+          "BTN_THEME",
+          "BMW cluster / DC"
+        ],
+        [
           "BTN_VIEW",
           "Next gauges"
         ],
@@ -106,8 +111,20 @@
   ],
   "settings": [
     {
+      "key": "themeOn",
+      "label": "Custom cluster theme (off: BMW's own cluster)",
+      "type": "bool",
+      "default": true
+    },
+    {
       "key": "mapInTheme",
       "label": "Show Waze map on the left",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "oemMap",
+      "label": "BMW's own map when Waze isn't connected",
       "type": "bool",
       "default": true
     },
@@ -119,17 +136,17 @@
     },
     {
       "key": "units",
-      "label": "Units",
+      "label": "Speedometer (and distances)",
       "type": "choice",
       "default": "us",
       "options": [
         [
           "us",
-          "mph, °F, psi"
+          "Miles per hour (mph, miles)"
         ],
         [
           "metric",
-          "km/h, °C, bar"
+          "Kilometres per hour (km/h, km)"
         ]
       ]
     },
@@ -140,16 +157,12 @@
       "default": "c",
       "options": [
         [
-          "speed",
-          "Match speed"
-        ],
-        [
           "c",
-          "°C"
+          "Celsius (°C)"
         ],
         [
           "f",
-          "°F"
+          "Fahrenheit (°F)"
         ]
       ]
     },
@@ -160,16 +173,68 @@
       "default": "psi",
       "options": [
         [
-          "speed",
-          "Match speed"
-        ],
-        [
           "bar",
           "bar"
         ],
         [
           "psi",
           "psi"
+        ]
+      ]
+    },
+    {
+      "key": "torqueUnits",
+      "label": "Torque",
+      "type": "choice",
+      "default": "nm",
+      "options": [
+        [
+          "nm",
+          "Nm"
+        ],
+        [
+          "lbft",
+          "lb-ft"
+        ]
+      ]
+    },
+    {
+      "key": "powerUnits",
+      "label": "Power",
+      "type": "choice",
+      "default": "hp",
+      "options": [
+        [
+          "hp",
+          "hp"
+        ],
+        [
+          "kw",
+          "kW"
+        ]
+      ]
+    },
+    {
+      "key": "signStyle",
+      "label": "Speed limit sign",
+      "type": "choice",
+      "default": "uk",
+      "options": [
+        [
+          "uk",
+          "UK"
+        ],
+        [
+          "europe",
+          "Europe"
+        ],
+        [
+          "us",
+          "US"
+        ],
+        [
+          "canada",
+          "Canada"
         ]
       ]
     },
@@ -205,7 +270,38 @@
         1000
       ]
     },
-    {"key": "tyreLow", "label": "Tyre turns red below", "type": "choice", "default": "car", "options": [["car", "Car's target (iDrive)"], [1.6, "1.6 bar (23 psi)"], [1.8, "1.8 bar (26 psi)"], [2.0, "2.0 bar (29 psi)"], [2.2, "2.2 bar (32 psi)"], [2.4, "2.4 bar (35 psi)"]]},
+    {
+      "key": "tyreLow",
+      "label": "Tyre turns red below",
+      "type": "choice",
+      "default": "car",
+      "options": [
+        [
+          "car",
+          "Car's target (iDrive)"
+        ],
+        [
+          1.6,
+          "1.6 bar (23 psi)"
+        ],
+        [
+          1.8,
+          "1.8 bar (26 psi)"
+        ],
+        [
+          2.0,
+          "2.0 bar (29 psi)"
+        ],
+        [
+          2.2,
+          "2.2 bar (32 psi)"
+        ],
+        [
+          2.4,
+          "2.4 bar (35 psi)"
+        ]
+      ]
+    },
     {
       "key": "tankLitres",
       "label": "Fuel tank size",
@@ -453,6 +549,17 @@
       ],
       "oilP": []
     },
-    "tankLitres": 40
+    "tankLitres": 40,
+    "_gaugesComment": "The power view's full scale: the engine's torque (Nm) and power (kW) at the bar's end.",
+    "gauges": {
+      "torqueNm": 400,
+      "powerKw": 200
+    },
+    "stockMap": [
+      416,
+      120,
+      1088,
+      480
+    ]
   }
 }

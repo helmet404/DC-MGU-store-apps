@@ -20,10 +20,13 @@
  *   - de.bmw.body.Light: the BC button on the left stalk (shared/bc_button.js);
  *   - VehicleCondition: the switch-off guard (shared/vehicle_state.js);
  *   - de.bmw.dass.TrafficSignRecognition: the speed limit the car's own Speed Limit Info shows (dc_sign.js);
+ *   - FES statusActualValueTorque2: the engine's torque at the crankshaft (kit/car.js 'torque'); the power from it and the revs;
+ *   - DisplayDataServer functionalLibraryData (the record BMW's HUD and cluster draw from, sent with the HUD off too): the
+ *     cruise control or speed limiter (cruiseOf below), beside the cluster's gear kit/car.js reads from it;
  *   - over the head unit's read-only diagnostic link (kit/readonly-diag.js, reads only): boost from the engine unit when the
  *     sport display sends none, oil pressure (app.json config.dme.oilP candidates), the fuel level as a percentage (OBD 2F),
  *     a plug-in hybrid's battery charge (SME 0x07, DDBC). Each is asked only while the theme shows it.
- * The electric range: the charge times the km per % learnt from this car's own electric driving (evrange.json).
+ * The electric range: the charge times the km per % learnt from this car's own driving with the engine off, Electric or Hybrid mode (evrange2.json).
  *
  * Plain Node 8 (the car's 8.16.2): no object spread, no optional chaining.
  */
@@ -92,8 +95,10 @@ const FUEL_OBD = { obd: '2F', bytes: 1, at: 0, factor: 100 / 255, offset: 0, min
 const HV_EVERY_MS = 5000, HV_PROBE_MS = 60000, HV_STALE_MS = 20000;
 const FUEL_EVERY_MS = 10000, FUEL_RETRY_MS = 300000, FUEL_STALE_MS = 60000;
 const OILP_EVERY_MS = 500, OILP_RETRY_MS = 30000, OILP_STALE_MS = 10000;
-// the electric range until 3 % of charge has been driven on electric power: about 50 km on a full charge
-const EV_KM_PER_PCT = 0.5, EV_MIN_PCT = 3, EV_KEEP_KM = 150;
+// the electric range until 3 % of charge has been driven on electric power: about 35 km (22 mi) on a full charge, what a
+// 330e's 12 kWh battery gives in real driving (its owner, Dec 28 2026; 31 mi is the most it ever does). Then the km per %
+// learnt from this car's own electric driving (_evLearn), kept within 20..55 km (12..34 mi) on a full charge
+const EV_KM_PER_PCT = 0.354, EV_MIN_PCT = 3, EV_KEEP_KM = 150, EV_MIN_KM_PER_PCT = 0.2, EV_MAX_KM_PER_PCT = 0.55;
 
 /**
  * FES's drive mode (names or wire numbers) as what the badge says, or null for none or a value not known. The 330e's
@@ -137,6 +142,40 @@ function mModeLabel(v) {
 }
 const PROGRAMS = { S_MINUS_PROGRAMM: 'S', M_MINUS_PROGRAMM: 'M', 1: 'S', 2: 'M' };
 
+/*
+ * Cruise control and the speed limiter, from DisplayDataServer functionalLibraryData (other owners' cars, Nov-Dec 2026:
+ * an X3, an F30, G20s; names or wire numbers):
+ *   cruiseCtrlSpeedHUD  the set speed in the car's display unit (km/h or mph, as the car's own cluster), 65535 none
+ *   ldmSym              which system: LDM_SYM_DCC 1 / _DCC_ASSIST 2 (cruise control), _ACC 3 / _ACC_ASSIST 4 / _ACC_AUTO 5
+ *                       (active cruise control), _SLD 7 .. _SLD_AUTO_FLASH_OFF 12 (the speed limiter; FLASH_OFF: set
+ *                       speed passed), _ASSIST 35..37 and LDM_ASSIST_PLUS 67..69 (Driving Assistant: ACC), NONE 0
+ *   ldmSymColor         LDM_ACTIVE (green on BMW's cluster), LDM_STANDBY (grey: on, not engaged), LDM_UEBERTRETEN
+ *                       (overridden with the pedal), LDM_CRITICAL, LDM_BRAKE_ONLY, LDM_OFF
+ *   activeCruiseControl.accBarsHUD  the following distance, 1..4 bars
+ */
+const LDM_SYM_NUM = { LDM_SYM_NONE: 0, LDM_SYM_DCC: 1, LDM_SYM_DCC_ASSIST: 2, LDM_SYM_ACC: 3, LDM_SYM_ACC_ASSIST: 4, LDM_SYM_ACC_AUTO: 5,
+    LDM_SYM_HDC: 6, LDM_SYM_SLD: 7, LDM_SYM_SLD_ASSIST: 8, LDM_SYM_SLD_AUTO: 9, LDM_SYM_SLD_FLASH_OFF: 10, LDM_SYM_SLD_ASSIST_FLASH_OFF: 11,
+    LDM_SYM_SLD_AUTO_FLASH_OFF: 12, LDM_SYM_EDP: 13, LDM_SYM_STA: 16, LDM_SYM_ASSIST: 35, LDM_SYM_ASSIST_ASSIST: 36, LDM_SYM_ASSIST_AUTO: 37,
+    LDM_ASSIST_PLUS: 67, LDM_ASSIST_PLUS_ASSIST: 68, LDM_ASSIST_PLUS_AUTO: 69 };
+const LDM_LOOK = { LDM_ACTIVE: 'active', LDM_STANDBY: 'standby', LDM_BRAKE_ONLY: 'standby', LDM_UEBERTRETEN: 'override', LDM_PASSOVER: 'override',
+    LDM_CRITICAL: 'critical' };
+const CRUISE_NONE = 65535;
+/** functionalLibraryData -> { kind: 'cruise' | 'acc' | 'limiter', look: 'active' | 'standby' | 'override' | 'critical', set, bars } or
+ *  null (nothing on). Pure. */
+function cruiseOf(r) {
+    if (!r || typeof r !== 'object') return null;
+    const symRaw = r.ldmSym, sym = typeof symRaw === 'number' ? symRaw : LDM_SYM_NUM[String(symRaw)];
+    const kind = sym === 1 || sym === 2 ? 'cruise' : (sym >= 3 && sym <= 5) || (sym >= 35 && sym <= 37) || (sym >= 67 && sym <= 69) ? 'acc'
+        : sym >= 7 && sym <= 12 ? 'limiter' : null;
+    const colRaw = r.ldmSymColor;
+    const look = typeof colRaw === 'number' ? (colRaw === 0 ? null : 'active') : LDM_LOOK[String(colRaw)] || null;
+    if (!kind || !look) return null;
+    const sp = Number(r.cruiseCtrlSpeedHUD);
+    const set = isFinite(sp) && sp !== CRUISE_NONE && sp > 0 && sp < 400 ? Math.round(sp) : null;
+    const acc = r.activeCruiseControl || {}, bars = Number(acc.accBarsHUD);
+    return { kind, look: sym >= 10 && sym <= 12 && look === 'active' ? 'override' : look, set, bars: kind === 'acc' && bars > 0 && bars <= 4 ? Math.round(bars) : 0 };
+}
+
 class DcData {
     /** ctx: the kit's (log, settings, signals, spec, dataDir). onBc(): the BC button was pressed. onState(): the switch-off
      *  guard changed (hold / drop). */
@@ -153,10 +192,12 @@ class DcData {
         this.hvSoc = null; this.hvSocAt = 0; this.hvSeen = false;
         this.mode = null; this.fesWorks = false; this.mDrive = false; this.modeRaw = null;
         this.program = null;
-        this.media = { title: '', artist: '', elapsed: 0, total: 0, at: 0, moved: 0 };
+        this.media = { title: '', artist: '', album: '', elapsed: 0, total: 0, at: 0, moved: 0 };
+        this.cruise = null; this.cruiseKey = ''; this.cruiseLogged = 0; this.cruiseRawLogged = 0;
         this.mediaLogged = 0;
         this.wants = { boost: false, oilP: false, hv: false };   // what the theme shows now (dc_cluster.js sets it)
-        this.evFile = path.join(ctx.dataDir || '.', 'evrange.json');
+        // evrange2.json: 1.1.x's evrange.json learnt far too many km per % (see _evLearn), so it is not read
+        this.evFile = path.join(ctx.dataDir || '.', 'evrange2.json');
         this.ev = { km: 0, pct: 0 };
         try { const e = JSON.parse(fs.readFileSync(this.evFile, 'utf8')); if (isNum(e.km) && isNum(e.pct)) this.ev = e; } catch (e) { /* none yet */ }
         this.evLast = null;
@@ -227,6 +268,7 @@ class DcData {
                 },
             },
         };
+        extra['de.bmw.infotainment.displaydataserver.DisplayDataServer'] = { functionalLibraryData: (v) => this._cruise(v) };
         extra[LIMIT_IF] = {};
         extra[LIMIT_IF][LIMIT_EVENT] = (v) => this.limit.feed(v);
         extra[LIGHT_IF] = { IndicatorSteeringColumn: (v) => this.bc.value(v), IndicatorSteeringColumnComplete: (v) => this.bc.value(v) };
@@ -240,7 +282,7 @@ class DcData {
         targetNames(this.log).filter((n) => /^status/.test(n) && !extra[TPMS_IF][n]).forEach((n) => {
             extra[TPMS_IF][n] = (v) => this._tyreTargets(n, v);
         });
-        this.car = new Car(ctx, ['rpm', 'speed', 'temps', 'gear', 'clusterGear'], extra);
+        this.car = new Car(ctx, ['rpm', 'speed', 'temps', 'gear', 'clusterGear', 'torque'], extra);
         this.car.setRedline(ctx.settings.get('redline') || 7000);
         this.car.onSample(() => {}, () => { this.evLast = null; });
     }
@@ -277,7 +319,9 @@ class DcData {
             tyreTargets: CORNERS.map((k) => this._tyreBar(this.tyreTargetRaw[k])),
             ambient: this.ambient,
             mode: this.mode,
-            media: this.media.title ? { title: this.media.title, artist: this.media.artist, elapsed: this._elapsed(), total: this.media.total } : null,
+            media: this.media.title ? { title: this.media.title, artist: this.media.artist, album: this.media.album, elapsed: this._elapsed(), total: this.media.total } : null,
+            torque: isNum(d.torque) ? d.torque : null,
+            cruise: this.cruise,
             hybrid: this.hvSeen || this.phev(),
             limit: this.limit.now(),
         };
@@ -292,7 +336,9 @@ class DcData {
             s.tyreTargets = s.tyreTargets.map((p, i) => (p === null ? [2.3, 2.3, 2.5, 2.5][i] : p));   // made up, for the demo
             if (s.ambient === null) s.ambient = 7;
             if (s.mode === null) s.mode = Math.floor(t / 20) % 3 === 0 ? 'HYBRID' : 'SPORT';
-            if (!s.media) s.media = { title: 'Midnight Drive', artist: 'The Night Shift', elapsed: (t % 214), total: 214 };
+            if (!s.media) s.media = { title: 'Midnight Drive', artist: 'The Night Shift', album: 'Neon Roads', elapsed: (t % 214), total: 214 };
+            if (s.torque === null) s.torque = isNum(d.rpm) ? Math.max(0, Math.min(300, 60 + (d.rpm - 1000) / 18)) : 0;
+            if (!s.cruise) s.cruise = Math.floor(t / 30) % 2 === 0 ? { kind: 'acc', look: 'active', set: 70, bars: 3 } : { kind: 'limiter', look: 'standby', set: 50, bars: 0 };
             s.hybrid = true;
             if (!s.limit) s.limit = this.ctx.settings.get('units') === 'metric' ? { shown: 80, unit: 'kmh' } : { shown: 45, unit: 'mph' };
         }
@@ -300,6 +346,8 @@ class DcData {
         const ready = this.vstate.state === 10;
         s.eDrive = this.phev() && !(s.rpm >= 300) && (ready || s.speed > 0.5 || (demo && isElectric(s.mode)));
         s.evRangeKm = isNum(s.hvSoc) ? s.hvSoc * this._kmPerPct() : null;
+        // the engine's power from its torque and revs (kW; 1 kW = 1.341 hp): the crankshaft's, not the electric motor's
+        s.powerKw = isNum(s.torque) && isNum(s.rpm) ? Math.max(0, s.torque * s.rpm / 9549) : null;
         return s;
     }
 
@@ -354,24 +402,46 @@ class DcData {
     }
 
     _kmPerPct() {
-        return this.ev.pct >= EV_MIN_PCT && this.ev.km > 0 ? Math.min(3, Math.max(0.15, this.ev.km / this.ev.pct)) : EV_KM_PER_PCT;
+        return this.ev.pct >= EV_MIN_PCT && this.ev.km > 0 ? Math.min(EV_MAX_KM_PER_PCT, Math.max(EV_MIN_KM_PER_PCT, this.ev.km / this.ev.pct)) : EV_KM_PER_PCT;
     }
 
-    /** Learn the km per % of charge: between two readings, while moving on electric power alone (revs under 300). */
+    /**
+     * Learn the km per % of charge from driving on electric power, in Electric and in Hybrid mode alike: each pair of
+     * charge readings (they come a few times a minute, in 0.1 % steps) with the car moving and the engine off at both
+     * (revs under 300) adds its km and its change of charge (recuperation counts against it); stretches with the engine
+     * running (it drives or charges the car, so its km are not the battery's) and stops are left out, without losing
+     * what was gathered. Once the gathered charge reaches a whole 1 %, it counts. 1.1.x counted the km of every stretch
+     * whose reading had not moved yet, piling up km against no charge: 14 mi on 7 % (a 12 kWh 330e, Dec 28 2026).
+     */
     _evLearn(soc, t) {
-        const L = this.evLast;
-        this.evLast = { t, soc };
-        if (!L) return;
-        const d = this.car.data(), dt = t - L.t;
-        if (dt <= 0 || dt > 15000 || !isNum(d.speed) || d.speed < 5 || !isNum(d.rpm) || d.rpm >= 300) return;
-        const used = L.soc - soc;
-        if (used < -2) return;                                  // charging, not driving
-        this.ev.km += d.speed * dt / 3600000; this.ev.pct += used;
+        const d = this.car.data(), L = this.evLast;
+        const electric = isNum(d.speed) && d.speed >= 5 && isNum(d.rpm) && d.rpm < 300;
+        this.evLast = { t, soc, electric };
+        if (!L || !L.electric || !electric || t - L.t > 15000) return;
+        const R = this.evRun || (this.evRun = { km: 0, pct: 0 });
+        R.km += d.speed * (t - L.t) / 3600000;
+        R.pct += L.soc - soc;
+        if (R.pct < -1) { this.evRun = null; return; }                // a long recuperation downhill: start again
+        if (R.pct < 1) return;
+        this.ev.km += R.km; this.ev.pct += R.pct;
+        this.evRun = null;
         if (this.ev.km > EV_KEEP_KM) { const k = EV_KEEP_KM / this.ev.km; this.ev.km *= k; this.ev.pct *= k; }
         if (!this.evSaved || t - this.evSaved > 60000) {
             this.evSaved = t;
+            this.log.info('electric range: ' + this.ev.km.toFixed(1) + ' km on ' + this.ev.pct.toFixed(1) + ' % so far, ' + this._kmPerPct().toFixed(2) + ' km per %');
             try { fs.writeFileSync(this.evFile, JSON.stringify(this.ev)); } catch (e) { this.log.warn('electric range: cannot save (' + e.message + ')'); }
         }
+    }
+
+    /** The cruise control or speed limiter from the cluster's display record: logged when it changes (its raw values too). */
+    _cruise(v) {
+        if (!v || typeof v !== 'object') return;
+        const raw = [v.ldmSym, v.ldmSymColor, v.cruiseCtrlSpeedHUD, v.activeCruiseControl && v.activeCruiseControl.accBarsHUD].join(' ');
+        const c = cruiseOf(v), key = c ? c.kind + ' ' + c.look + ' ' + c.set + ' ' + c.bars : 'off';
+        if (raw !== this.cruiseRaw && this.cruiseRawLogged < 200) { this.cruiseRawLogged++; this.log.info('cruise raw: ' + raw + ' -> ' + key); }
+        this.cruiseRaw = raw;
+        if (key !== this.cruiseKey) this.cruiseKey = key;
+        this.cruise = c;
     }
 
     _media(kind, v) {
@@ -383,16 +453,21 @@ class DcData {
             const text = (x) => String(x === undefined || x === null ? '' : x).trim();
             const type = (x) => MEDIA_TYPES[x] || String(x || '').toUpperCase();
             const lines = [[text(v.firstLineText), type(v.firstLineType)], [text(v.secondLineText), type(v.secondLineType)]];
-            let title = '', artist = '';
-            lines.forEach((l) => { if (!l[0]) return; if (l[1] === 'TITLE' && !title) title = l[0]; else if (l[1] === 'ARTIST' && !artist) artist = l[0]; });
+            let title = '', artist = '', album = '';
+            lines.forEach((l) => {
+                if (!l[0]) return;
+                if (l[1] === 'TITLE' && !title) title = l[0];
+                else if (l[1] === 'ARTIST' && !artist) artist = l[0];
+                else if (l[1] === 'ALBUM' && !album) album = l[0];
+            });
             if (!title) title = (lines.find((l) => l[0] && l[1] !== 'ARTIST' && l[0] !== artist) || [''])[0];
-            if (!artist) artist = (lines.find((l) => l[0] && l[0] !== title) || [''])[0];
+            if (!artist) artist = (lines.find((l) => l[0] && l[0] !== title && l[0] !== album) || [''])[0];
             if (!title && v.threeRowText) {
                 const rows = String(v.threeRowText).split(/[\r\n]+/).map(text).filter(Boolean);
                 title = rows[0] || ''; artist = rows[1] || '';
             }
             if (title !== m.title || artist !== m.artist) { m.elapsed = 0; m.total = 0; m.moved = 0; }
-            m.title = title; m.artist = artist;
+            m.title = title; m.artist = artist; m.album = album;
         } else {
             const e = Number(v.elapsed), t = Number(v.total);
             if (!isFinite(e) || !isFinite(t) || v.hasProgress === false) { m.total = 0; return; }
@@ -476,4 +551,5 @@ DcData.modeLabel = modeLabel;
 DcData.isElectric = isElectric;
 DcData.tyreTargets = tyreTargets;
 DcData.cornersOf = cornersOf;
+DcData.cruiseOf = cruiseOf;
 module.exports = DcData;

@@ -95,10 +95,19 @@ setInterval(() => {
     hu.feed('de.bmw.infotainment.vehicle.CDS2', 'statusLongitudinalAccelerationMassCenter', { longitudinalAccelerationCentreOfGravity: raw('accel', num('gLong', 0) * 9.80665) });
     hu.feed('de.bmw.infotainment.vehicle.CDS2', 'statusLateralAccelerationMassCenter', { lateralAccelerationCentreOfGravity: raw('accel', num('gLat', 0) * 9.80665) });
     hu.feed('de.bmw.infotainment.vehicle.CDS', 'statusEngineTemperature', { temperatureEngineDrive: raw('temp', num('coolant', 90)), temperatureEngineOilDrive: raw('temp', num('oil', 100)) });
+    // the cluster's display record (DisplayDataServer functionalLibraryData): a manual's gear, and the cruise control or
+    // speed limiter: `cruise` { sym: 'LDM_SYM_ACC' | 'LDM_SYM_DCC' | 'LDM_SYM_SLD' ..., color: 'LDM_ACTIVE' | 'LDM_STANDBY', set, bars }
+    const dds = {};
+    if (v.manualBox) dds.currentGear = g > 0 ? 99 + g : 3;
+    if (v.cruise && typeof v.cruise === 'object') {
+        dds.ldmSym = v.cruise.sym || 'LDM_SYM_NONE'; dds.ldmSymColor = v.cruise.color || 'LDM_OFF';
+        dds.cruiseCtrlSpeedHUD = typeof v.cruise.set === 'number' ? v.cruise.set : 65535;
+        dds.activeCruiseControl = { accBarsHUD: v.cruise.bars || 0 };
+    }
+    if (Object.keys(dds).length) hu.feed('de.bmw.infotainment.displaydataserver.DisplayDataServer', 'functionalLibraryData', dds);
     if (v.manualBox) {
         // a manual car (manualBox: true): the gearbox names no gear, the cluster's display data does (car.js clusterGear)
         hu.feed('de.bmw.infrastructure.VehicleInformation', 'statusGearboxDrive', { statusActualGearDrive: 'N_OR_P', statusActualStageDrive: g > 0 ? 'D' : 'N' });
-        hu.feed('de.bmw.infotainment.displaydataserver.DisplayDataServer', 'functionalLibraryData', { currentGear: g > 0 ? 99 + g : 3 });
     } else hu.feed('de.bmw.infrastructure.VehicleInformation', 'statusGearboxDrive', { statusActualGearDrive: g > 0 ? 'G' + g : 'N_OR_P', statusActualStageDrive: g > 0 ? 'D' : 'P' });
     hu.feed('de.bmw.infotainment.drivingexcitement.FES', 'statusActualValueTorque2', { actualValueTorqueCrankshaft: raw('torque', num('torque', 0)) });
     hu.feed('de.bmw.infotainment.drivingexcitement.FES', 'statusSwitchDriveDynamicSport2', { displayBoostPressure: raw('boost', Math.max(0, num('boost', 0))) });

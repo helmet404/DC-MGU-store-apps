@@ -4,24 +4,30 @@ One instrument cluster theme for BMW iDrive 7, drawn over the whole 1920x720 clu
 
 ![DC cluster themes on the bench](../../docs/images/cluster-dc.png)
 
-A straight blue rev bar along the top that lights up to your revs, the Waze map on the left (or what is playing on the radio when the map is off) with the drive mode under it, your speed and a big gear on the right beside boost and oil temperature gauges that the BC button cycles to water temperature and oil pressure, then hybrid charge and electric range, and a bottom row with range, fuel, a car whose tyres turn green or red with their pressure, coolant and outside temperature.
+A straight blue rev bar along the top that lights up to your revs, the Waze map on the left (BMW's own map when Waze isn't connected) with the drive mode and now playing over it, the cruise control or speed limiter, your speed and a big gear on the right beside gauges the BC button cycles (boost and oil temperature, water temperature and oil pressure, boost, torque and power), and a bottom row with range and fuel %, a fuel bar, a car whose tyres turn green or red with their pressure, the battery, coolant and outside temperature. **Custom cluster theme** (or the **BMW cluster / DC** button) switches it off for BMW's own cluster.
 
 ## What it shows
 
 | Where | What | Source |
 |---|---|---|
 | Top | Rev bar, 0 to 8000 rpm. The red zone starts at the **Redline** setting. The whole bar flashes red from the shift point (**Shift flash before the redline**). | CDS engine speed |
-| Left | Waze's map, hosted in the theme (on by default: **Show Waze map on the left**). Needs robertnisipeanu's waze-on-cluster 0.14.5+ and a cluster-render after 0.8.1 on the car. While the map isn't showing, now playing takes its place. | waze-on-cluster status, HmiMediaState |
-| Map, top left | The speed limit the car's own Speed Limit Info shows: the US SPEED LIMIT sign in mph, the round sign in km/h, nothing while there's no limit. | TrafficSignRecognition |
-| Under the map | The drive mode, set for the 330e: HYBRID, HYBRID eco pro, ELECTRIC, ELECTRIC individual, SPORT, SPORT individual, XTRABOOST, BATTERY control (the qualifier in smaller type). Other cars show their own (COMFORT, ECO PRO…). | FES, MDrive |
-| Right | Speed, the big gear (P, R, N, or the gear number), two gauges. | Vehicle2, gearbox, cluster gear for manuals |
-| Gauges | BC button on the left stalk (or **Next gauges** on the center screen) cycles: boost / oil temp → water temp / oil pressure → hybrid charge / electric range. The hybrid view only appears once the car's battery unit has answered. A value past its warning turns red. | FES boost, engine unit (read-only diagnostics), SME battery unit |
-| Bottom | Range, fuel bar (the last segment red), the car with tyres grey (no reading), green, or red under **Tyre turns red below**: by default each tyre's target from the iDrive tyre pressure menu, less 0.1 bar (2.0 bar until the car sends one; the app finds the target's field by name in the car's own TPMS description and logs it), the battery's charge and electric range (amber under 15 %), coolant, outside temperature. BMW's gear block (x 1214–1525) is left uncovered. | KombiIF, TPMS, SME battery unit, EnvironmentalInformation |
+| Left | Waze's map, hosted in the theme (on by default: **Show Waze map on the left**). Needs robertnisipeanu's waze-on-cluster 0.14.5+ and a cluster-render after 0.8.1 on the car. While Waze isn't connected, the window turns see-through where it meets the KOMBI's own map slot (`config.stockMap`, x 416–1504, y 120–600), so BMW's own map shows there when the car puts it in the cluster (**BMW's own map when Waze isn't connected**). | waze-on-cluster status |
+| Now playing | Title, artist, a progress line and an album tile: a card at the map's bottom left, or large in the map's place while the map is off. The car gives apps no cover art, so the tile is made from the album's name (its own colours and a record), the same every time for one album. | HmiMediaState |
+| Map, top left | The speed limit the car's own Speed Limit Info shows, in the **Speed limit signs** style: UK (round, red ring; the national speed limit sign when a limit ends), European (round; the end-of-limits sign), US (SPEED LIMIT in mph) or Canadian (MAXIMUM). | TrafficSignRecognition |
+| Above now playing | The drive mode, set for the 330e: HYBRID, HYBRID eco pro, ELECTRIC, ELECTRIC individual, SPORT, SPORT individual, XTRABOOST, BATTERY control (the qualifier in smaller type). Other cars show their own (COMFORT, ECO PRO…). | FES, MDrive |
+| Right, top | Cruise control (DCC, green while it holds the set speed), Active Cruise Control with its distance bars, or the speed limiter (amber when you are over it, grey in standby), with the set speed. The KOMBI's warning-light box at the top right (the parking brake's red (P)) is left clear: the frame steps round it. | DisplayDataServer (the cluster's own display data) |
+| Right | Speed with its unit beside it, the big gear (P, R, N, or the gear number), the gauges. | Vehicle2, gearbox, cluster gear for manuals |
+| Gauges | BC button on the left stalk (or **Next gauges** on the center screen) cycles: boost / oil temp → water temp / oil pressure → boost / torque / power (hp or kW, from the engine's torque and revs: what the engine makes, without the electric motor). A value past its warning turns red. | FES boost and torque, engine unit (read-only diagnostics) |
+| Bottom | Range and fuel % (amber under 10 %), fuel bar (the last segment red), the car with tyres grey (no reading), green, or red under **Tyre turns red below**: by default each tyre's target from the iDrive tyre pressure menu, less 0.1 bar (2.0 bar until the car sends one; the app finds the target's field by name in the car's own TPMS description and logs it), the battery's charge and electric range (amber under 15 %), coolant, outside temperature. BMW's gear block (x 1214–1525) is left uncovered. | KombiIF, TPMS, SME battery unit, EnvironmentalInformation |
 | Under the rev bar | **eDRIVE** in green while the engine is off (no revs, car ready or rolling), otherwise RPM x 1000. | CDS, VehicleCondition |
 
-**Plug-in hybrid (330e)** (setting, on by default): the hybrid gauge view is there from the start, the battery is read every 5 s, the bottom row shows it, and in **Electric** mode the gauges switch to charge and electric range by themselves, then back when you leave Electric (unless you pressed BC meanwhile). Turn it off for a non-hybrid car.
+**Plug-in hybrid (330e)** (setting, on by default): the battery is read every 5 s and the bottom row shows its charge and electric range. Turn it off for a non-hybrid car.
 
-The electric range is the battery charge times the km per % this car has actually used on electric power (learnt over time, saved in `evrange.json`); until then it assumes about 50 km on a full charge.
+The electric range is the battery charge times the km per % this car uses on electric power. It starts at about 35 km (22 mi) on a full charge, what a 330e's 12 kWh battery gives in real driving, then learns from this car: every stretch driven with the engine off counts, in Electric and in Hybrid mode, until a whole 1 % of charge has gone (stretches with the engine running are left out). The learnt value stays within 20–55 km (12–34 mi) on a full charge and is saved in `evrange2.json`. 1.1.x's `evrange.json` counted distance against no charge (14 mi on 7 %) and is not read.
+
+**Units:** speedometer in mph or km/h (distances follow it), temperatures in °C or °F, pressures, torque (Nm or lb-ft) and power (hp or kW), each its own setting.
+
+**Speed camera and other warnings:** while the car shows a warning (a speed camera alert, a door open), the KOMBI locks the cluster and shows its own screens. No app can draw over that. The theme comes back by itself when the warning goes. To see it less, turn off speed camera alerts in the iDrive navigation settings.
 
 ## How it's built
 
@@ -32,7 +38,8 @@ The electric range is the battery charge times the km per % this car has actuall
 | `dc_shaders.js` | Four GLSL effect layers generated from the geometry: `plate` (the backdrop), `rev`, `gauges`, `bottom`. |
 | `dc_text.js` | Text and icons rasterised into RGBA buffers from the baked fonts in `assets/fonts/`. |
 | `dc_data.js` | All readings in SI units, with demo values while no car answers. |
-| `dc_sign.js` | The speed limit: decodes TrafficSignRecognition and paints the US or round sign. |
+| `dc_sign.js` | The speed limit: decodes TrafficSignRecognition and paints the UK, European, US or Canadian sign. |
+| `dc_art.js` | The album tile made from the album's name. |
 | `dc_cluster.js` | The eight cluster-render layers, per-slot text updates (only changed rectangles are sent), the map host, the BC view, the switch-off guard. |
 | `dc_page.js` | The center screen: status, a strip of live readings, Next gauges, All settings. |
 
@@ -54,4 +61,6 @@ To test the map window on the bench, run `node bench/fake-waze.js bench/.data/wa
 
 - **Oil pressure** reads `--` on a car. The B48's engine unit measures it, but BMW exposes the live value only under a BMW-specific diagnostic identifier that isn't published. Once you have it (from ISTA or a scan tool's live data on your car), add it to `config.dme.oilP` in `app.json`, in the same format as the `boost` entries (absolute kPa).
 - On the bench, the battery reads `--` with manual signals (the bench can't answer the battery unit's diagnostic read); demo data shows 64 %.
+- Cruise control: the set speed is shown in the car's own display unit, as the cluster sends it. `cruise raw:` lines in the log show what the car sends, for the first drive.
+- BMW's own map: where the KOMBI puts its map slot is taken from the stock cluster (centred, 1088x480). If the map shows offset, change `config.stockMap` in `app.json`.
 - No licence check: this app runs on any car.
