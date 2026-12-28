@@ -2,7 +2,7 @@
   "id": "dc",
   "title": "DC cluster themes",
   "description": "An instrument cluster theme, set up for a 330e (G20) plug-in hybrid: a straight blue rev bar along the top (eDRIVE under it while the engine is off), the Waze map on the left with now playing and its album tile, the speed limit sign (UK, European, US or Canadian) and the drive mode, the cruise control or speed limiter, the speed and a big gear on the right beside gauges the BC button cycles (boost and oil temperature, water temperature and oil pressure, boost, torque and power), and a bottom row with range, fuel, a car whose tyres turn green or red with their pressure, the battery's charge and electric range, coolant and outside temperature. It can be switched off for BMW's own cluster.",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "vendor": "custom",
   "loggingId": "OAC3",
   "autostart": true,
@@ -130,7 +130,7 @@
     },
     {
       "key": "phev",
-      "label": "Plug-in hybrid (330e): battery, eDRIVE, Electric mode gauges",
+      "label": "Plug-in hybrid (330e): battery, electric range, eDRIVE",
       "type": "bool",
       "default": true
     },
@@ -550,10 +550,14 @@
       "oilP": []
     },
     "tankLitres": 40,
-    "_gaugesComment": "The power view's full scale: the engine's torque (Nm) and power (kW) at the bar's end.",
+    "_gaugesComment": "The power view's full scale: the engine's torque (Nm) and the engine's and motor's power together (kW) at the bar's end. motor: how the electric motor's power is estimated from the battery's (dc_data.js powerOf): auxKw the car's own consumers, eff the motor's and its electronics' efficiency.",
     "gauges": {
       "torqueNm": 400,
-      "powerKw": 200
+      "powerKw": 220
+    },
+    "motor": {
+      "auxKw": 0.5,
+      "eff": 0.9
     },
     "stockMap": [
       416,

@@ -16,7 +16,7 @@
  * service's 16 MiB of pixel memory, which every app on the car shares.
  *
  * The BC button on the left stalk cycles the gauge panel: boost and oil temperature, water temperature and oil pressure,
- * then boost, torque and power (three thinner rows; the engine's, from its torque and revs). The stock cluster still
+ * then boost, torque and power (three thinner rows; the engine's torque, and the power of the engine and the electric motor together). The stock cluster still
  * takes its own BC step under us; an app can't stop that.
  *
  * The cruise control or speed limiter shows in the frame's upper part, as BMW's own cluster shows it: its kind, its set
@@ -162,6 +162,7 @@ class DcCluster {
         this.data.wants.boost = rows.indexOf('boost') >= 0;
         this.data.wants.oilP = rows.indexOf('oilP') >= 0;
         this.data.wants.hv = rows.indexOf('hvSoc') >= 0 || rows.indexOf('evRange') >= 0;
+        this.data.wants.power = rows.indexOf('power') >= 0;
     }
 
     /* ---------------------------------------------------------------- units */
@@ -392,15 +393,18 @@ class DcCluster {
 
         // the cruise control or the speed limiter: its kind and set speed, coloured as BMW's (green engaged, grey standby)
         const cr = s.cruise, CR = G.CRUISE;
-        const crKey = cr ? [cr.kind, cr.look, cr.set, cr.bars, unit].join('|') : '';
+        // the set speed comes in the car's own display unit: turned into the theme's when they differ
+        const cu = s.carSpeedUnit, k = !cu || cu === unit ? 1 : unit === 'mph' ? 0.621371 : 1.609344;
+        const set = cr && cr.set !== null ? Math.round(cr.set * k) : null;
+        const crKey = cr ? [cr.kind, cr.look, set, cr.bars, unit].join('|') : '';
         this._slot('right', 'cruise', [CR.x, CR.y, CR.w, CR.h], crKey, (sf, x, y, w, h) => {
             if (!cr) return;
             const col = CRUISE_LOOK[cr.look] || GREY, ix = x + 6, iy = y + 22;
             T.cruiseIcon(sf, ix, iy, 56, 56, cr.kind === 'limiter', col);
             const tx = ix + 74;
             sf.text(CRUISE_NAME[cr.kind] || 'CRUISE', tx, y + 10, { font: 'dc_lab', color: col });
-            const num = cr.set === null ? '--' : String(cr.set);
-            this._numUnit(sf, tx, y + 42, w - (tx - x), num, cr.set === null ? '' : unit, 'dc_big', 'dc_small', cr.look === 'standby' ? SOFT : WHITE, 'left', 6);
+            const num = set === null ? '--' : String(set);
+            this._numUnit(sf, tx, y + 42, w - (tx - x), num, set === null ? '' : unit, 'dc_big', 'dc_small', cr.look === 'standby' ? SOFT : WHITE, 'left', 6);
             // ACC's following distance: its bars, under the name
             for (let i = 0; i < cr.bars; i++) sf.rect(tx + T.measure('ACC', 'dc_lab') + 12 + i * 12, y + 14 + (3 - i) * 3, 8, 12 + i * 3, col);
         });
