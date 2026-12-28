@@ -65,7 +65,7 @@ Add your repository as a source (`helmet404/DC-MGU-store-apps`, on its branch **
 
 ### 6. Check the settings
 
-The defaults are set for a 330e: mph, °C and psi, UK speed limit signs, red zone from 6,500 rpm, 40 L tank, the Waze map on, plug-in hybrid features on, and tyres red under the car's own target pressure. Change them under **All settings** on DC's page. Every setting and button is listed in [apps/dc/README.md](apps/dc/README.md#settings).
+The defaults are set for a tuned 330e: mph, °C and psi, UK speed limit signs, gauge bars for a tuned car (**Gauge bars** has a standard 330e too), red zone from 6,500 rpm, 40 L tank, the Waze map on, plug-in hybrid features on, and tyres red under the car's own target pressure. Change them under **All settings** on DC's page. Every setting and button is listed in [apps/dc/README.md](apps/dc/README.md#settings).
 
 What's new in 1.2:
 
@@ -75,7 +75,7 @@ What's new in 1.2:
 - The drive mode above now playing, and the fuel % beside the range.
 - BMW's own map in the window while Waze isn't connected.
 - The frame steps round BMW's warning-light box at the top right, where the parking brake's (P) shows.
-- New settings: **Custom cluster theme** on or off (also the **BMW cluster / DC** button), **Speed limit sign** (UK, Europe, US, Canada), **Speedometer** in mph or km/h, **Temperature** in °C or °F, **Torque** in Nm or lb-ft, **Power** in hp or kW, and **BMW's own map when Waze isn't connected**.
+- New settings: **Custom cluster theme** on or off (also the **BMW cluster / DC** button), **Speed limit sign** (UK, Europe, US, Canada), **Speedometer** in mph or km/h, **Temperature** in °C or °F, **Torque** in Nm or lb-ft, **Power** in hp or kW, **Gauge bars** for a standard, tuned (the default) or high-output car, and **BMW's own map when Waze isn't connected**.
 - The electric range starts at 22 mi on a full charge and learns from your own driving with the engine off, in Electric and in Hybrid mode.
 
 ## First drive: what to check
@@ -86,7 +86,7 @@ A few things were built from other owners' research and need one look on your ca
 - **XtraBoost.** The badge shows XTRABOOST for both codes the car might send for it. Each mode change is logged as `drive mode: XTRABOOST (code 28)`, so the log shows which code the car sends.
 - **Speed limit sign.** The log's first `speed limit event` lines show the car's raw signal.
 - **Cruise control and the speed limiter.** Built from the cluster's display data codes. Each change is logged as `cruise raw: …`, so the log shows what the car sends if one looks wrong.
-- **Torque and power** of the engine and the electric motor together. Flat out in Sport or XtraBoost a 330e makes up to 420 Nm and 292 hp: if the gauges go well past that, the electric motor is counted twice. The log's `electric motor:` line says whether the motor's own unit answers or it is estimated from the battery, and the `power raw:` lines show each part.
+- **Torque and power** of the engine and the electric motor together. Flat out in Sport or XtraBoost a standard 330e makes up to 420 Nm and 292 hp, a tuned one what its tuner says: if the gauges go well past your car's figures, the electric motor is counted twice. The log's `electric motor:` line says whether the motor's own unit answers or it is estimated from the battery, and the `power raw:` lines show each part.
 - **BMW's own map** (when Waze isn't connected) shows through where the KOMBI puts its map. If it sits offset, change `config.stockMap` in `apps/dc/app.json`.
 - **Electric range** starts at 22 mi on a full charge and learns from your engine-off driving. The log's `electric range:` lines show what it has learnt.
 - **Oil pressure** reads "--" until its engine-unit IDs are known. They go in `config.dme.oilP` in `apps/dc/app.json`.

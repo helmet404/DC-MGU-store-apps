@@ -188,7 +188,7 @@ class DcCluster {
             case 'boost': {
                 const v = s.boost, w = warnAt('warnBoost');
                 return { label: 'BOOST', value: isNum(v) ? this._press(Math.max(0, v)).toFixed(P ? 1 : 2) : '--', unit: P ? 'psi' : 'bar',
-                    frac: frac(v, 0, 1.6), warn: isNum(v) && w !== null && v >= w };
+                    frac: frac(v, 0, this._gauge('boostBar', 1.6)), warn: isNum(v) && w !== null && v >= w };
             }
             case 'oil': {
                 const v = s.oil, w = warnAt('warnOil');
@@ -207,12 +207,12 @@ class DcCluster {
                     frac: frac(v, 0, 6), warn: isNum(v) && isNum(s.rpm) && s.rpm > 500 && v < 0.8 };
             }
             case 'torque': {
-                const v = s.driveNm, lb = this.settings.get('torqueUnits') === 'lbft', max = Number(this._gauge('torqueNm')) || 450;
+                const v = s.driveNm, lb = this.settings.get('torqueUnits') === 'lbft', max = this._gauge('torqueNm', 450);
                 return { label: 'TORQUE', value: isNum(v) ? String(Math.round(lb ? v * 0.737562 : v)) : '--', unit: lb ? 'lb-ft' : 'Nm',
                     frac: frac(v, 0, max), warn: false };
             }
             case 'power': {
-                const v = s.powerKw, kw = this.settings.get('powerUnits') === 'kw', max = Number(this._gauge('powerKw')) || 200;
+                const v = s.powerKw, kw = this.settings.get('powerUnits') === 'kw', max = this._gauge('powerKw', 220);
                 return { label: 'POWER', value: isNum(v) ? String(Math.round(kw ? v : v * 1.34102)) : '--', unit: kw ? 'kW' : 'hp',
                     frac: frac(v, 0, max), warn: false };
             }
@@ -220,7 +220,12 @@ class DcCluster {
         }
     }
 
-    _gauge(k) { return this.cfg.gauges && this.cfg.gauges[k]; }
+    /** A gauge bar's full scale, for the car as the setting Gauge bars says it is (standard, tuned, high). Bars only: the
+     *  numbers are never capped. */
+    _gauge(k, fallback) {
+        const g = (this.cfg.gauges || {})[this.settings.get('gaugeScale')] || {};
+        return g[k] > 0 ? g[k] : fallback;
+    }
 
     /* ---------------------------------------------------------------- layers */
 

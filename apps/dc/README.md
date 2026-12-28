@@ -68,6 +68,7 @@ DC's page shows whether the theme is drawing on the cluster, the map's state, li
 | Pressure | **psi**, bar | Boost, oil pressure and tyres. |
 | Torque | **Nm**, lb-ft | The torque gauge (engine and electric motor together). |
 | Power | **hp**, kW | The power gauge (engine and electric motor together). |
+| Gauge bars (boost, torque, power) | **Tuned**, Standard 330e, High output | How much fills the bars. Standard: 450 Nm, 295 hp, 1.6 bar. Tuned: 600 Nm, 360 hp, 2.0 bar. High output: 750 Nm, 440 hp, 2.2 bar. Only the bars: the numbers are never capped. |
 | Speed limit sign | **UK**, Europe, US, Canada | The sign's style. UK and Europe: round with a red ring (when a limit ends, UK shows the national speed limit sign and Europe the end-of-limits sign). US: SPEED LIMIT. Canada: MAXIMUM. |
 | Redline | 5,000–8,000 rpm, **6,500** | Where the rev bar's red zone starts. |
 | Shift flash before the redline | 0–1,000 rpm, **300** | How far before the redline the whole rev bar flashes red. |
@@ -112,6 +113,6 @@ To test the map window on the bench, run `node bench/fake-waze.js bench/.data/wa
 - **Oil pressure** reads `--` on a car. The B48's engine unit measures it, but BMW exposes the live value only under a BMW-specific diagnostic identifier that isn't published. Once you have it (from ISTA or a scan tool's live data on your car), add it to `config.dme.oilP` in `app.json`, in the same format as the `boost` entries (absolute kPa).
 - On the bench, the battery reads `--` with manual signals (the bench can't answer the battery unit's diagnostic read); demo data shows 64 %.
 - Cruise control: the car sends the set speed in its own display unit, and DC converts it when its speedometer is set to the other one. `cruise raw:` and `car units:` lines in the log show what the car sends, for the first drive.
-- Torque and power: a 330e makes at most 420 Nm and 215 kW (292 hp). If the gauges go well past that flat out, the car's engine torque signal already includes the electric motor and it is counted twice. The log's `power raw:` lines show every part.
+- Torque and power: a standard 330e makes at most 420 Nm and 292 hp, a tuned one what its tuner says. If the gauges go well past your car's own figures flat out, its engine torque signal already includes the electric motor and it is counted twice. The log's `power raw:` lines show every part.
 - BMW's own map: where the KOMBI puts its map slot (centred, 1088x480) is not measured on a car yet. If the map shows offset, change `config.stockMap` in `app.json`.
 - No licence check: this app runs on any car.

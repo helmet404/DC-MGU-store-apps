@@ -2,7 +2,7 @@
   "id": "dc",
   "title": "DC cluster themes",
   "description": "An instrument cluster theme, set up for a 330e (G20) plug-in hybrid: a straight blue rev bar along the top (eDRIVE under it while the engine is off), the Waze map on the left with now playing and its album tile, the speed limit sign (UK, European, US or Canadian) and the drive mode, the cruise control or speed limiter, the speed and a big gear on the right beside gauges the BC button cycles (boost and oil temperature, water temperature and oil pressure, boost, torque and power), and a bottom row with range, fuel, a car whose tyres turn green or red with their pressure, the battery's charge and electric range, coolant and outside temperature. It can be switched off for BMW's own cluster.",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "vendor": "custom",
   "loggingId": "OAC3",
   "autostart": true,
@@ -211,6 +211,26 @@
         [
           "kw",
           "kW"
+        ]
+      ]
+    },
+    {
+      "key": "gaugeScale",
+      "label": "Gauge bars (boost, torque, power)",
+      "type": "choice",
+      "default": "tuned",
+      "options": [
+        [
+          "standard",
+          "Standard 330e (450 Nm, 295 hp)"
+        ],
+        [
+          "tuned",
+          "Tuned (600 Nm, 360 hp)"
+        ],
+        [
+          "high",
+          "High output (750 Nm, 440 hp)"
         ]
       ]
     },
@@ -550,10 +570,23 @@
       "oilP": []
     },
     "tankLitres": 40,
-    "_gaugesComment": "The power view's full scale: torque (Nm) and power (kW), the engine's and the electric motor's together, at the bar's end (a 330e makes 420 Nm and 215 kW). motor: how the motor's are estimated from the battery's power when its own unit doesn't answer (dc_data.js driveOf): auxKw the car's own consumers, eff the motor's and its electronics' efficiency, maxNm the most torque it makes; gears, finalDrive and wheelM (tyre circumference, m) give its speed while the engine is off (BMW's data for the G20 330e, 225/45 R18).",
+    "_gaugesComment": "The power view's full scale: torque (Nm) and power (kW), the engine's and the electric motor's together, and boost (bar) at the bar's end, for each choice of the setting Gauge bars (a standard 330e makes 420 Nm and 215 kW; tuned ones are quoted from 306 hp / 448 Nm to 420 hp / 720 Nm). Only the bars: the numbers are never capped. motor: how the motor's are estimated from the battery's power when its own unit doesn't answer (dc_data.js driveOf): auxKw the car's own consumers, eff the motor's and its electronics' efficiency, maxNm the most torque it makes; gears, finalDrive and wheelM (tyre circumference, m) give its speed while the engine is off (BMW's data for the G20 330e, 225/45 R18).",
     "gauges": {
-      "torqueNm": 450,
-      "powerKw": 220
+      "standard": {
+        "torqueNm": 450,
+        "powerKw": 220,
+        "boostBar": 1.6
+      },
+      "tuned": {
+        "torqueNm": 600,
+        "powerKw": 268.5,
+        "boostBar": 2
+      },
+      "high": {
+        "torqueNm": 750,
+        "powerKw": 328,
+        "boostBar": 2.2
+      }
     },
     "motor": {
       "auxKw": 0.5,
