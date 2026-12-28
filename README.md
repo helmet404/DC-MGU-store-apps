@@ -141,14 +141,14 @@ Plays films from a USB stick on the center screen (MKV, MP4, MOV, AVI, WebM, MPG
 | **GPU renderer** (`idrive7-renderd` 2.1.19 or newer) | the source `cauliflowermossgrape/idrive7-apps`, which the Store has by default |
 | **Movies sound** (`movies-audio`), a small service that may play sound on the car's speakers | this repository |
 
-A new service starts at the next start of the head unit, so **restart the head unit once** after installing: until then films play without sound. The Store builds Movies on the car (about 24 MB to download).
+A new service starts at the next start of the head unit, so **restart the head unit once** after installing: until then films play without sound. The same goes for an update of **Movies sound** (1.0.2 comes with Movies 1.4.0): the one from before runs on until the restart. The Store builds Movies on the car (about 24 MB to download).
 
 Movies already on the car from the idrive7-apps kit is the same app: the Store updates it when this repository has a newer version.
 
 **Update.** Movies has its own copy of the App Kit in `movies/kit`, apart from DC's, so a change for one app can't break the other. It is developed in the idrive7-apps folder and copied here:
 
 1. In idrive7-apps, change Movies and raise `"version"` in `apps/movies/app.json`.
-2. `sh movies/update.sh ~/idrive7-apps`
+2. `node kit/tools/test_movies_player.js && node kit/tools/test_movies_speakers.js` there, then `sh movies/update.sh ~/idrive7-apps`
 3. Commit and push. On the car, update Movies from the Store.
 
 If the sound service changes, raise the version in `kit/movies-audio/component.json` too.

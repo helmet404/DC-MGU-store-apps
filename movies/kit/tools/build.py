@@ -667,6 +667,9 @@ def build(app_id, language='en', preview_only=False):
             shutil.copytree(os.path.join(adir, f), os.path.join(src, 'javascript', f))
             size = sum(os.path.getsize(os.path.join(r, n)) for r, _, ns in os.walk(os.path.join(adir, f)) for n in ns)
             print('  %s/: %.1f MB of programs' % (f, size / 1e6))
+        elif f == 'fonts' and os.path.isdir(os.path.join(adir, f)):
+            # glyph atlases of the app's own (movies: letters of many languages), read by kit/runtime/fonts.js
+            shutil.copytree(os.path.join(adir, f), os.path.join(src, 'javascript', f))
         elif os.path.isdir(os.path.join(adir, f)):
             # data folders go along as one compressed file, read with kit/runtime/pack.js
             # (e.g. dtc_scanner/dtc_db, the fault text database -> dtc_db.pack)

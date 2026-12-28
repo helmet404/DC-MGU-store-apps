@@ -196,6 +196,8 @@ class Display {
         gpu.on('state', (st) => {
             if (this.gpu !== gpu) return;
             clearTimeout(this.frontTimer);
+            // off the screen: the knob is turned elsewhere meanwhile, those turns are not this app's when it is back
+            if (!st.onScreen) this.ccuLast = null;
             if (st.front) {
                 this._ctlRetry(gpu);
                 this._frontCcuWanted();
@@ -768,7 +770,9 @@ class Display {
         if (!(r instanceof Recorder)) return softImage(name, r);
         if (r.chrome && r.chrome.tabs) this.tabInfo = r.chrome.tabs;
         else if (r.tabInfo) this.tabInfo = r.tabInfo;
-        if (!this.sheet) { this.pageTargets = r.targets || []; this.pageScroll = r.scroll && typeof r.scroll === 'object' ? r.scroll : !!r.scroll; }
+        // (under a sheet too: the page's frame shown when it closes is this one)
+        this.pageTargets = r.targets || [];
+        this.pageScroll = r.scroll && typeof r.scroll === 'object' ? r.scroll : !!r.scroll;
         // a sheet is over the page: the app's frames wait (the last one comes back when it closes)
         if (this.sheet && this.active() && this.place.full) {
             if (r.chrome) this.saved = Object.assign({}, this.saved || {}, {

@@ -24,7 +24,10 @@
  *       SOCKET (mode 0666), then runs as USER (default nobody) with the supplementary GROUPS
  *       (default mgu_alsa,audio: those that may open the SmartX PCMs). A client sends one line
  *       "play DEVICE RATE CHANNELS OUT_CHANNELS BUFFER_MS\n" (or "probe ..."), then PCM; the lines
- *       above come back on the socket. A new client takes over from the one playing. It never
+ *       above come back on the socket. DEVICE is a SmartX sink by its name ("plug:smartx:NAME") or
+ *       "default", nothing else: any program on the unit can connect, and ALSA's device names can
+ *       carry settings of their own, one that runs a command among them. A new client takes over from
+ *       the one playing; a client that closes its socket is not played on. It never
  *       exits on its own: on this head unit a service that stops can reboot the unit.
  *
  * MIT licence, as this repository.
@@ -44,6 +47,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/types.h>
 #include <sys/un.h>
 #include <time.h>
@@ -125,8 +129,8 @@ static int open_pcm(const Params *p, snd_pcm_t **pcm, snd_pcm_uframes_t *bufsz, 
 
 /*
  * PCM from in (interleaved S16LE, p->ch channels) to the device until in ends, the device stops taking
- * sound, or (serving) a new client waits on listen_fd. Returns 0 at the end of the input, 3 when the device
- * stalled or failed, 4 when a new client came.
+ * sound, or (serving) a new client waits on listen_fd or this one has gone. Returns 0 at the end of the input, 3 when
+ * the device stalled or failed, 4 when a new client came, 5 when the client went.
  */
 static int play(const Params *p, int in, int listen_fd) {
     snd_pcm_t *pcm;
@@ -144,14 +148,17 @@ static int play(const Params *p, int in, int listen_fd) {
     for (;;) {
         /* read what fits */
         struct pollfd fds[2]; int nf = 0;
-        if (!eof && have < CAP) { fds[nf].fd = in; fds[nf].events = POLLIN; nf++; }
+        const int serving = listen_fd >= 0;
+        if (serving || (!eof && have < CAP)) { fds[nf].fd = in; fds[nf].events = !eof && have < CAP ? POLLIN : 0; nf++; }
         if (listen_fd >= 0) { fds[nf].fd = listen_fd; fds[nf].events = POLLIN; nf++; }
         size_t frames = have / inframe;
         int wait_ms = frames ? 0 : 20;
         if (nf && poll(fds, nf, wait_ms) > 0) {
             for (int i = 0; i < nf; i++) {
                 if (fds[i].fd == listen_fd && (fds[i].revents & POLLIN)) { rc = 4; goto out; }
-                if (fds[i].fd == in && (fds[i].revents & (POLLIN | POLLHUP | POLLERR))) {
+                /* the client closed its socket (a pause, a seek): what it sent before is not wanted any more */
+                if (serving && fds[i].fd == in && (fds[i].revents & (POLLHUP | POLLERR))) { rc = 5; goto out; }
+                if (fds[i].fd == in && !eof && have < CAP && (fds[i].revents & (POLLIN | POLLHUP | POLLERR))) {
                     ssize_t r = read(in, inbuf + have, CAP - have);
                     if (r > 0) have += r;
                     else if (r == 0 || (errno != EINTR && errno != EAGAIN)) eof = 1;
@@ -160,6 +167,7 @@ static int play(const Params *p, int in, int listen_fd) {
             frames = have / inframe;
         } else if (!nf && !frames) usleep(10000);     /* (input ended: waiting for the device to play the rest) */
         if (frames > sizeof outbuf / outframe) frames = sizeof outbuf / outframe;
+        if (!frames && !eof) last_progress = now_s();       /* nothing to play: the device is not what is late */
         /* write as much as the device takes */
         if (frames) {
             const uint8_t *src = inbuf;
@@ -259,12 +267,22 @@ static void drop_to(const char *user, const char *groups) {
     logf_("running as %s (uid %d) with %d groups (%s)", user, (int)uid, n, groups);
 }
 
+/* A device a client may name: the SmartX sinks and ALSA's default. Never settings ("{", "=", ",", quotes). */
+static int allowed(const char *dev) {
+    static const char pre[] = "plug:smartx:";
+    if (!strcmp(dev, "default")) return 1;
+    if (strncmp(dev, pre, sizeof pre - 1)) return 0;
+    dev += sizeof pre - 1;
+    return *dev && strspn(dev, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") == strlen(dev);
+}
+
 static int read_line(int fd, char *line, size_t cap) {
     size_t n = 0;
     double t0 = now_s();
     while (n + 1 < cap) {
         struct pollfd pf = { fd, POLLIN, 0 };
-        if (poll(&pf, 1, 500) <= 0) { if (now_s() - t0 > 5) return -1; continue; }
+        if (now_s() - t0 > 5) return -1;
+        if (poll(&pf, 1, 500) <= 0) continue;
         char c; ssize_t r = read(fd, &c, 1);
         if (r <= 0) return -1;
         if (c == '\n') break;
@@ -298,14 +316,17 @@ static void serve(const char *path, const char *user, const char *groups) {
         int c = accept4(ls, NULL, NULL, SOCK_CLOEXEC);
         while (c >= 0) {
             char line[512];
+            struct timeval tv = { 1, 0 };
+            setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);      /* a client that never reads holds no one up */
             out_fd = c;
             int next = -1;
             if (read_line(c, line, sizeof line) > 0) {
                 char *argv[8]; int argc = 0;
                 for (char *s = strtok(line, " "); s && argc < 8; s = strtok(NULL, " ")) argv[argc++] = s;
                 Params p;
-                if (argc >= 1 && !strcmp(argv[0], "probe") && !parse(argc - 1, argv + 1, &p)) probe(&p);
-                else if (argc >= 1 && !strcmp(argv[0], "play") && !parse(argc - 1, argv + 1, &p)) {
+                const int ok = argc >= 1 && !parse(argc - 1, argv + 1, &p) && allowed(p.dev);
+                if (ok && !strcmp(argv[0], "probe")) probe(&p);
+                else if (ok && !strcmp(argv[0], "play")) {
                     logf_("playing to %s, %u Hz, %u -> %u ch", p.dev, p.rate, p.ch, p.outch);
                     if (play(&p, c, ls) == 4) next = accept4(ls, NULL, NULL, SOCK_CLOEXEC);
                 } else say("err bad request");

@@ -8,7 +8,7 @@
  *   picture  the video stream scaled to the frame size (square pixels, the film's aspect kept), deinterlaced when
  *            the film is, at a constant rate (frame k is at start + k / fps), raw I420 on stdout. Frames wait in a
  *            short queue (the decoder is held back while it is full) and go to the frame file when their time comes.
- *   sound    the chosen audio stream as 48 kHz 16-bit stereo on stdout, through the app's volume, to mgu-pcm.
+ *   sound    the chosen audio stream as 48 kHz 16-bit stereo on stdout, at the app's volume to mgu-pcm (audio.js).
  *
  * The clock is the sound: how much of it the speakers played (mgu-pcm's "pos"), since the start, plus the picture
  * shift setting. Without sound (none in the film, sound off, or no way to the speakers) the clock is the wall
@@ -29,7 +29,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn, execFile } = require('child_process');
-const { Transform } = require('stream');
+const { StringDecoder } = require('string_decoder');
 const EventEmitter = require('events');
 const { RATE, CH } = require('./audio');
 const { SrtParser, parseFile, at, sidecars } = require('./subs');
@@ -39,6 +39,13 @@ const QUEUE_BYTES = 24 * 1024 * 1024;      // decoded frames waiting at most (me
 const AUDIO_WAIT_MS = 2500;                 // the sound waits this long (twice) for the picture, then goes alone
 const SOUND_WAIT_MS = 7000;                 // the picture waits this long for the sound (the car gives the speakers first)
 const SOUND_AGAIN_MS = 10000;               // no way to the speakers: tried again at the next start after this
+const SHORT = 30;                           // a film that stops this long (s) before its end: is the stick still there?
+const KEY_UNKNOWN = 3.5, KEY_MAX = 8;       // seconds between key frames where they cannot be measured; the longest way back
+const RAW = /^(h264|hevc|obu)$/;            // bare streams without times: FFmpeg cannot seek in them, it decodes up to the place
+const IO_ERROR = /Input\/output error|No such device|No such file|Transport endpoint|Stale file/i;
+
+/** Milliseconds that only go forward (the head unit's own clock is set while it runs, by GPS or the phone). */
+const ms = () => { const h = process.hrtime(); return h[0] * 1e3 + h[1] / 1e6; };
 
 /* ---------------- the binaries ---------------- */
 
@@ -106,8 +113,9 @@ function parseProbe(j, file) {
     const f = j.format || {}, streams = j.streams || [];
     const tags = (s) => s.tags || {};
     const lang = (s) => { const l = tags(s).language || tags(s).LANGUAGE || ''; return l === 'und' ? '' : l; };
+    // start: the time the file begins at. discont: formats FFmpeg moves to 0 its own way when it starts inside (see _from)
     const info = { file, duration: num(f.duration), format: f.format_name || '', title: (f.tags && (f.tags.title || f.tags.TITLE)) || '',
-        bitrate: num(f.bit_rate), video: [], audio: [], subs: [] };
+        start: num(f.start_time), discont: /^(mpegts|mpeg|ogg)$/.test(f.format_name || ''), bitrate: num(f.bit_rate), video: [], audio: [], subs: [] };
     streams.forEach((s) => {
         const disp = s.disposition || {};
         if (s.codec_type === 'video' && !disp.attached_pic && s.width && s.height) {
@@ -115,20 +123,23 @@ function parseProbe(j, file) {
             (s.side_data_list || []).forEach((d) => { if (typeof d.rotation === 'number') rot = d.rotation; });
             if (!rot && tags(s).rotate) rot = num(tags(s).rotate);
             const sar = ratio(s.sample_aspect_ratio) || 1;
-            let dw = s.width * sar, dh = s.height;
+            // edges the file says to leave out (FFmpeg does)
+            const cr = (s.side_data_list || []).find((d) => d.crop_top !== undefined) || {};
+            let dw = (s.width - num(cr.crop_left) - num(cr.crop_right)) * sar, dh = s.height - num(cr.crop_top) - num(cr.crop_bottom);
+            if (!(dw > 0 && dh > 0)) { dw = s.width * sar; dh = s.height; }
             if (Math.abs(Math.round(rot / 90)) % 2 === 1) { const x = dw; dw = dh; dh = x; }
             const fps = ratio(s.avg_frame_rate) || ratio(s.r_frame_rate) || 25;
             const fo = s.field_order || '';
-            info.video.push({ index: s.index, codec: s.codec_name, profile: s.profile || '', w: s.width, h: s.height, dw, dh, rot, fps,
+            info.video.push({ index: s.index, start: num(s.start_time), codec: s.codec_name || 'unknown', tag: /^[\w .-]+$/.test(s.codec_tag_string || '') ? s.codec_tag_string : '', profile: s.profile || '', w: s.width, h: s.height, dw, dh, rot, fps,
                 interlaced: /^(tt|bb|tb|bt)$/.test(fo), matrix: s.color_space === 'bt709' ? 1 : /^(smpte170m|bt470bg|fcc)$/.test(s.color_space || '') ? 0 : (s.height >= 700 ? 1 : 0),
                 pix: s.pix_fmt || '', def: !!disp.default });
             if (!info.duration) info.duration = num(s.duration);
         } else if (s.codec_type === 'audio') {
-            info.audio.push({ index: s.index, codec: s.codec_name, ch: s.channels || 0, layout: s.channel_layout || '', rate: num(s.sample_rate),
+            info.audio.push({ index: s.index, start: num(s.start_time), codec: s.codec_name || 'unknown', ch: s.channels || 0, layout: s.channel_layout || '', rate: num(s.sample_rate),
                 lang: lang(s), title: tags(s).title || '', def: !!disp.default });
             if (!info.duration) info.duration = num(s.duration);
         } else if (s.codec_type === 'subtitle') {
-            info.subs.push({ index: s.index, codec: s.codec_name, lang: lang(s), title: tags(s).title || '', def: !!disp.default,
+            info.subs.push({ index: s.index, codec: s.codec_name || 'unknown', lang: lang(s), title: tags(s).title || '', def: !!disp.default,
                 forced: !!disp.forced, text: TEXT_SUBS.has(s.codec_name) });
         }
     });
@@ -142,6 +153,30 @@ function probe(bin, file) {
                 if (err) { reject(new Error(String(errText || err.message).trim().split('\n').pop() || 'cannot read the file')); return; }
                 try { resolve(parseProbe(JSON.parse(out), file)); } catch (e) { reject(new Error('cannot read the file: ' + e.message)); }
             });
+    });
+}
+
+/**
+ * How far (s) before a place FFmpeg has to begin so that the picture is whole there, for the formats without an index
+ * (info.discont): it begins anywhere in those, and shows nothing (or stands still) up to the next key frame. Measured
+ * where the film is opened: a recording has a key frame every second, a download maybe every 5.
+ */
+function keyGap(bin, file, info, pos) {
+    const v = info.video[0];
+    if (!v || !info.discont) return Promise.resolve(0);
+    return new Promise((resolve) => {
+        execFile(exe(bin, 'ffprobe'), ['-v', 'error', '-of', 'csv=p=0', '-select_streams', String(v.index), '-show_entries', 'packet=pts_time,dts_time,flags',
+            '-read_intervals', (info.start + Math.max(0, pos - 6)).toFixed(3) + '%+8', file], { timeout: 3000, maxBuffer: 8 * 1024 * 1024 }, (err, out) => {
+            // (stopped by the time limit, a slow stick: what came so far)
+            let gap = 0, last = null;
+            String(out || '').split('\n').forEach((l) => {
+                const f = l.split(','), t = isFinite(parseFloat(f[0])) ? parseFloat(f[0]) : parseFloat(f[1]);
+                if (!/K/.test(f[2] || '') || !isFinite(t)) return;
+                if (last !== null) gap = Math.max(gap, t - last);
+                last = t;
+            });
+            resolve(Math.min(KEY_MAX, (gap || KEY_UNKNOWN) + 0.5));
+        });
     });
 }
 
@@ -159,9 +194,12 @@ function frameSize(v, maxRes) {
     return [Math.min(w, 2048), Math.min(h, 2048)];
 }
 
-/** The picture's rate: the film's, or half of it (50 to 25, 59.94 to 29.97) or the cap when it is over the cap. */
+/**
+ * The picture's rate: the film's, or half of it (50 to 25, 59.94 to 29.97) or the cap when it is over the cap; one
+ * a second at least (a film of a few still pictures has nearly none).
+ */
 function frameRate(v, cap) {
-    const f = v.fps > 0 && v.fps < 200 ? v.fps : 25;
+    const f = v.fps > 0 && v.fps < 200 ? Math.max(1, v.fps) : 25;
     if (f <= cap + 0.5) return f;
     if (f / 2 <= cap + 0.5) return f / 2;
     return cap;
@@ -170,23 +208,20 @@ function frameRate(v, cap) {
 /** The speed asked for: 1.5 at most (at 2 the unit would have to decode twice as fast). */
 function speedOf(o) { const r = Number(o.speed); return r >= 0.5 ? Math.min(r, 1.5) : 1; }
 
-/** Volume: S16 samples times g, clipped (g 1: passed through). */
-function gainStream(get) {
-    let odd = null;
-    return new Transform({
-        transform(chunk, enc, cb) {
-            const g = get();
-            if (odd) { chunk = Buffer.concat([odd, chunk]); odd = null; }
-            if (chunk.length & 1) { odd = chunk.slice(chunk.length - 1); chunk = chunk.slice(0, chunk.length - 1); }
-            if (g !== 1) {
-                for (let i = 0; i < chunk.length; i += 2) {
-                    let v = Math.round(chunk.readInt16LE(i) * g);
-                    if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
-                    chunk.writeInt16LE(v, i);
-                }
-            }
-            cb(null, chunk);
-        },
+/** Whether file can still be read after the part `at` (0..1) of it: cb(true or false). */
+function readable(file, at, cb) {
+    fs.open(file, 'r', (err, fd) => {
+        if (err) { cb(false); return; }
+        const end = (ok) => fs.close(fd, () => cb(ok));
+        fs.fstat(fd, (e, st) => {
+            if (e) { end(false); return; }
+            const buf = Buffer.allocUnsafe(65536), places = [at, (1 + at) / 2, 1].map((k) => Math.max(0, Math.floor((st.size - buf.length) * Math.min(1, k))));
+            const next = () => {
+                if (!places.length) { end(true); return; }
+                fs.read(fd, buf, 0, buf.length, places.shift(), (e2) => { if (e2) end(false); else next(); });
+            };
+            next();
+        });
     });
 }
 
@@ -238,22 +273,24 @@ class Player extends EventEmitter {
         // sound: the language asked for, else the stream marked default, else the first
         const au = info.audio;
         this.atrack = (p.audioLang && au.find((a) => a.lang === p.audioLang)) || au.find((a) => a.def) || au[0] || null;
-        // subtitles: off, or (auto) a .srt beside the film, else a text stream marked default or forced
-        this.strack = null;
         this.sidecars = sidecars(file);
-        if (p.subs !== 'off') {
-            if (this.sidecars.length) this.strack = { kind: 'file', path: this.sidecars[0] };
-            else {
-                const s = info.subs.find((x) => x.text && (x.def || x.forced));
-                if (s) this.strack = { kind: 'stream', s };
-            }
-        }
+        this.strack = p.subs !== 'off' ? this._autoSubs() : null;
         if (this.strack && this.strack.kind === 'file') this.cues = await parseFile(this.strack.path);
         if (gen !== this.gen) return;
-        this.pos = Math.max(0, Math.min(pos || 0, Math.max(0, info.duration - 2)));
+        const at = Math.max(0, info.duration ? Math.min(pos || 0, info.duration - 2) : pos || 0);
+        info.keyGap = await keyGap(this.bin, file, info, at);
+        if (gen !== this.gen) return;
+        this.pos = at;
         this._size();
         this.state = 'paused';
         this.play();
+    }
+
+    /** The subtitles a film starts with: a .srt beside it, else a text stream marked default or forced, else none. */
+    _autoSubs() {
+        if (this.sidecars.length) return { kind: 'file', path: this.sidecars[0] };
+        const s = this.info.subs.find((x) => x.text && (x.def || x.forced));
+        return s ? { kind: 'stream', s } : null;
     }
 
     /** The frame file's size for the picture (a black frame of it until the first one comes). */
@@ -271,7 +308,7 @@ class Player extends EventEmitter {
 
     play() {
         if (!this.info || this.state === 'playing' || this.state === 'probing') return;
-        if (this.state === 'ended' || this.pos >= this.duration - 0.5) this.pos = 0;
+        if (this.state === 'ended' || (this.duration && this.pos >= this.duration - 0.5)) this.pos = 0;
         this.state = 'playing';
         this._start(this.pos);
         this._change();
@@ -313,7 +350,7 @@ class Player extends EventEmitter {
         this.gen++;
         this._kill();
         clearTimeout(this.seekTimer); this.seekTimer = null;
-        this.state = 'idle'; this.file = null; this.info = null; this.cues = [];
+        this.state = 'idle'; this.file = null; this.info = null; this.cues = []; this.strack = null; this.sidecars = null;
         this._change();
     }
 
@@ -344,10 +381,23 @@ class Player extends EventEmitter {
         const all = [null].concat((this.sidecars || []).map((p) => ({ kind: 'file', path: p })), this.info.subs.filter((s) => s.text).map((s) => ({ kind: 'stream', s })));
         const same = (a, b) => (!a && !b) || (a && b && a.kind === b.kind && (a.kind === 'file' ? a.path === b.path : a.s === b.s));
         const i = all.findIndex((x) => same(x, this.strack));
-        this.strack = all[(i + 1) % all.length];
+        await this._useSubs(all[(i + 1) % all.length]);
+    }
+    /** The Subtitles setting changed while a film is open: 'off', or 'auto' (what a film starts with). */
+    async setSubs(v) {
+        if (!this.info || !this.sidecars) return;          // (still opening: open() has the setting)
+        if (v === 'off' ? this.strack : !this.strack) await this._useSubs(v === 'off' ? null : this._autoSubs());
+    }
+    async _useSubs(st) {
+        this.strack = st;
         this.cues = [];
-        if (this.strack && this.strack.kind === 'file') this.cues = await parseFile(this.strack.path);
-        if (this.strack && this.strack.kind === 'stream') this.restart();     // read from the film from here on
+        this._change();
+        if (st && st.kind === 'file') {
+            const cues = await parseFile(st.path);
+            if (this.strack !== st) return;                // another film or choice meanwhile
+            this.cues = cues;
+        }
+        if (st && st.kind === 'stream') this.restart();    // read from the film from here on
         this._change();
     }
     subsName() {
@@ -370,14 +420,14 @@ class Player extends EventEmitter {
         const s = this.sess;
         if (!s) return this.pos;
         const o = this.opts();
-        if (s.sound && !s.soundDead && s.posAt) return s.start + (s.posFrames / RATE + Math.min(Date.now() - s.posAt, 120) / 1000 + o.shift) * s.speed;
+        if (s.sound && !s.soundDead && s.posAt) return s.start + (s.posFrames / RATE + Math.min(ms() - s.posAt, 120) / 1000 + o.shift) * s.speed;
         // waiting for the first picture, or the sound to start
         if (s.sound && !s.soundDead) return s.start;
         if (!s.wall) {
             if (!s.firstAt) return s.start;              // no picture yet: the clock starts with it
-            s.wall = { t: Date.now(), at: s.start };
+            s.wall = { t: ms(), at: s.start };
         }
-        return s.wall.at + (Date.now() - s.wall.t) / 1000 * s.speed;
+        return s.wall.at + (ms() - s.wall.t) / 1000 * s.speed;
     }
 
     /* ---------- the processes ---------- */
@@ -386,6 +436,7 @@ class Player extends EventEmitter {
         const s = this.sess;
         this.sess = null;
         clearTimeout(this.timer); this.timer = null;
+        if (this.prev) { this._killVideo(this.prev); this.prev = null; }
         if (!s) return;
         s.dead = true;
         if (s.v) this._killVideo(s.v);
@@ -409,6 +460,18 @@ class Player extends EventEmitter {
     _common() { return ['-hide_banner', '-nostdin', '-loglevel', 'error']; }
 
     /**
+     * What makes FFmpeg begin at t (s, from the film's start) for stream st, before its -i. By the file's own time: with
+     * a plain -ss it moves the times of MPEG streams and discs (TS, VOB, OGG) by when their first packet after the place
+     * comes, seconds off for the picture. In those a stream beginning later than t (or than the others) is told so.
+     * lead: begin this much before t, with the times still counted from t (what comes before it is under 0).
+     */
+    _from(t, st, lead) {
+        const i = this.info, at = t - (lead || 0), late = i.discont ? Math.max(0, st.start - i.start - at) : 0, off = late - (lead || 0);
+        if (RAW.test(i.format)) return [];
+        return (at > 0 ? ['-seek_timestamp', '1', '-ss', (i.start + at).toFixed(3)] : []).concat(off ? ['-itsoffset', off.toFixed(3)] : []);
+    }
+
+    /**
      * The picture from t: a process writing raw frames; one: one frame alone (a seek while paused); lean: without the
      * frames no other needs (a unit that did not keep up at a speed over 1).
      */
@@ -417,17 +480,21 @@ class Player extends EventEmitter {
         const [w, h] = this.fsize;
         const fps = frameRate(v0, (Number(o.maxFps) || 30) / Math.max(1, speedOf(o)));
         const vf = [];
+        // from a key frame before the place, where FFmpeg does not find one by itself: the frames up to it are dropped
+        const lead = Math.min(t, this.info.keyGap || 0);
+        if (lead > 0) vf.push('trim=start=0');            // (the place is 0: see _from)
         if (v0.interlaced && o.deint !== false) vf.push('yadif=0:-1:1');
         // fewer frames than the film has: picked by their time before they are scaled (-r alone keeps the picture 0.1 s late)
-        if (!one && fps < v0.fps - 0.01) vf.push('fps=' + Math.round(fps * 1000) / 1000 + ':start_time=0');
+        if (!one && fps < v0.fps - 0.01) vf.push('fps=' + Math.round(fps * 1000) / 1000);
         vf.push('scale=' + w + ':' + h + ':flags=' + (o.fast ? 'fast_bilinear' : 'bilinear') + ':out_range=tv', 'format=yuv420p', 'setsar=1');
         const args = this._common().concat(['-threads', String(o.threads || 4)],
-            o.fast || lean ? ['-skip_loop_filter', 'nonkey', '-flags2', '+fast'] : [], lean ? ['-skip_frame', 'nonref'] : [],
-            t > 0 ? ['-ss', t.toFixed(3)] : [], ['-i', this.file, '-map', '0:' + v0.index, '-an', '-sn', '-dn', '-vf', vf.join(',')],
+            o.fast || lean ? ['-skip_loop_filter', 'nokey', '-flags2', '+fast'] : [], lean ? ['-skip_frame', 'noref'] : [],
+            this._from(t, v0, lead), ['-i', this.file], t > 0 && RAW.test(this.info.format) ? ['-ss', t.toFixed(3)] : [],
+            ['-map', '0:' + v0.index, '-an', '-sn', '-dn', '-vf', vf.join(',')],
             one ? ['-frames:v', '1'] : ['-fps_mode', 'cfr', '-r', String(Math.round(fps * 1000) / 1000)],
             ['-pix_fmt', 'yuv420p', '-f', 'rawvideo', 'pipe:1']);
         const sub = withSubs && this.strack && this.strack.kind === 'stream' ? this.strack.s : null;
-        if (sub) args.push('-map', '0:' + sub.index, '-c:s', 'subrip', '-flush_packets', '1', '-f', 'srt', 'pipe:3');
+        if (sub) args.push('-map', '0:' + sub.index, '-c:s', 'subrip', '-output_ts_offset', t.toFixed(3), '-flush_packets', '1', '-f', 'srt', 'pipe:3');
         const proc = spawn(exe(this.bin, 'ffmpeg'), args, { stdio: ['ignore', 'pipe', 'pipe'].concat(sub ? ['pipe'] : []) });
         const fsz = w * h * 3 / 2;
         const v = { proc, start: t, fps, k: 0, queue: [], cur: null, curN: 0, fsz, ended: false, held: false, errText: '', maxq: Math.max(3, Math.min(12, Math.floor(QUEUE_BYTES / fsz))) };
@@ -450,19 +517,24 @@ class Player extends EventEmitter {
         proc.stderr.on('data', (d) => { v.errText = (v.errText + d).slice(-400); });
         proc.on('error', (e) => { v.errText = e.message; });
         proc.on('close', (code) => {
-            v.ended = true;
+            v.ended = true; v.code = code;
             if (v.dead) return;
-            if (code && !v.k) v.failed = v.errText.trim().split('\n').pop() || 'the decoder stopped (' + code + ')';
+            if (code && !v.k) {
+                v.failed = v0.codec === 'unknown' || /no decoder found|unknown decoder/i.test(v.errText) ? 'Its picture is in a format this app cannot decode (' + (v0.codec !== 'unknown' ? v0.codec : v0.tag || '?') + ')'
+                    : v.errText.trim().split('\n').pop() || 'the decoder stopped (' + code + ')';
+            }
             if (v.onEnd) v.onEnd();
         });
         if (sub) {
-            const parser = new SrtParser(t);
-            this.cues = this.cues.filter((c) => c.b < t);      // what was read before this place stays
-            const base = this.cues.length;
+            // the film's own times (-output_ts_offset). What was read before this place stays (a line showing now too:
+            // it is not sent again), up to the first one that comes
+            const parser = new SrtParser(), text = new StringDecoder('utf8');
+            const old = this.cues = this.cues.filter((c) => c.a < t);
             proc.stdio[3].on('data', (d) => {
                 if (v.dead) return;
-                parser.push(d.toString('utf8'));
-                if (parser.cues.length) { this.cues = this.cues.slice(0, base).concat(parser.cues); }
+                parser.push(text.write(d));
+                const got = parser.cues;
+                if (got.length) this.cues = old.filter((c) => c.a < got[0].a - 0.05).concat(got);
             });
             proc.stdio[3].on('error', () => {});
         }
@@ -484,14 +556,13 @@ class Player extends EventEmitter {
 
     _start(t) {
         this._kill();
-        if (this.prev) { this._killVideo(this.prev); this.prev = null; }
         const o = this.opts();
-        const s = this.sess = { start: t, speed: speedOf(o), t0: Date.now(), v: null, sound: null, aproc: null, posFrames: 0, posAt: 0, wall: null, firstAt: 0 };
+        const s = this.sess = { start: t, speed: speedOf(o), t0: ms(), v: null, sound: null, aproc: null, posFrames: 0, posAt: 0, wall: null, firstAt: 0 };
         this.stats = { shown: 0, dropped: 0 };
         this.late = 0;
         // the sound: where there is a stream, a way to the speakers, and the last try did not find none
         const dev = o.device;
-        if (this.soundBroken && Date.now() - this.soundBrokenAt > SOUND_AGAIN_MS) this.soundBroken = null;
+        if (this.soundBroken && ms() - this.soundBrokenAt > SOUND_AGAIN_MS) this.soundBroken = null;
         this.soundNote = !this.atrack ? (this.info.audio.length ? '' : 'This film has no sound') : !dev ? 'Sound is off (Settings)' : this.soundBroken ? 'No sound: ' + this.soundBroken : '';
         const wantSound = this.atrack && dev && !this.soundBroken;
         if (wantSound) s.sound = { pending: true, stop() {} };
@@ -517,7 +588,7 @@ class Player extends EventEmitter {
         v.onFrame = () => {
             if (s.dead || v.dead) return;
             if (v.k === 1) {
-                if (!s.firstAt) s.firstAt = Date.now();
+                if (!s.firstAt) s.firstAt = ms();
                 if (v.onFrame0) v.onFrame0();
             }
             if (!this.timer) this._pump();
@@ -525,23 +596,26 @@ class Player extends EventEmitter {
         v.onEnd = () => {
             if (s.dead || v.dead) return;
             if (v.failed && !s.firstAt) { this._fail(v.failed); return; }
+            // no picture from here (it ends before the sound does): the sound goes on alone
+            if (!v.k && v.onFrame0) v.onFrame0();
             this._pump();
         };
     }
 
     _sound(s, t, dev) {
         const o = this.opts();
-        const af = ['aresample=async=1:first_pts=0'];
+        // silence up to a sound that begins later than this place. (Only then: FFmpeg would put it in again where the
+        // sound's layout changes within the film)
+        const af = ['aresample=async=1' + (this.atrack.start - this.info.start > t ? ':first_pts=0' : '')];
         if (o.night) af.push('acompressor=threshold=0.05:ratio=6:attack=10:release=300:makeup=5');
         if (s.speed !== 1) af.push('atempo=' + s.speed);
-        const args = this._common().concat(t > 0 ? ['-ss', t.toFixed(3)] : [], ['-i', this.file, '-map', '0:' + this.atrack.index, '-vn', '-sn', '-dn',
+        const args = this._common().concat(this._from(t, this.atrack), ['-i', this.file, '-map', '0:' + this.atrack.index, '-vn', '-sn', '-dn',
             '-af', af.join(','), '-ac', String(CH), '-ar', String(RATE), '-c:a', 'pcm_s16le', '-f', 's16le', 'pipe:1']);
         const proc = s.aproc = spawn(exe(this.bin, 'ffmpeg'), args, { stdio: ['ignore', 'pipe', 'pipe'] });
         let errText = '';
-        proc.stderr.on('data', (d) => { errText = (errText + d).slice(-400); });
+        proc.stderr.on('data', (d) => { errText = s.aerr = (errText + d).slice(-400); });
         proc.on('error', (e) => { errText = e.message; });
-        const pcm = proc.stdout.pipe(gainStream(() => this.opts().volume));
-        const out = s.sound = this.audio.start(dev, pcm, o.bufMs);
+        const out = s.sound = this.audio.start(dev, proc.stdout, o.bufMs, () => this.opts().volume);
         // the picture waits for the sound only so long
         s.waitTimer = setTimeout(() => {
             if (s.dead || out.opened || s.soundDead) return;
@@ -550,7 +624,7 @@ class Player extends EventEmitter {
         out.on('open', () => { if (!s.dead) this._change(); });
         out.on('pos', (f) => {
             if (s.dead) return;
-            s.posFrames = f; s.posAt = Date.now();
+            s.posFrames = f; s.posAt = ms();
         });
         out.on('err', (e) => { if (!s.dead) this._soundGone(s, e, true); });
         // the sound ended (a sound stream shorter than the picture): the wall clock goes on from there
@@ -558,7 +632,7 @@ class Player extends EventEmitter {
             if (s.dead) return;
             const at = this.clock();
             s.soundEnded = s.soundDead = true;
-            s.wall = { t: Date.now(), at };
+            s.wall = { t: ms(), at };
             this._pump();
         });
         proc.on('close', (code) => {
@@ -572,19 +646,20 @@ class Player extends EventEmitter {
         if (s.soundDead) return;
         const at = this.clock();
         s.soundDead = true;
-        s.wall = { t: Date.now(), at };
-        if (!s.firstAt) s.firstAt = Date.now();
+        s.wall = { t: ms(), at };
+        if (!s.firstAt) s.firstAt = ms();
         try { s.sound && s.sound.stop(); } catch (e) { /* gone */ }
         try { s.aproc && s.aproc.kill('SIGKILL'); } catch (e) { /* gone */ }
         this.soundNote = 'No sound: ' + why;
-        if (remember) { this.soundBroken = why; this.soundBrokenAt = Date.now(); }
+        if (remember) { this.soundBroken = why; this.soundBrokenAt = ms(); }
         this.log.warn('movies: ' + this.soundNote);
         this._change();
     }
 
-    _fail(why) {
+    /** broke: it played up to here. */
+    _fail(why, broke) {
         this._kill();
-        this.state = 'error';
+        this.state = 'error'; this.broke = !!broke;
         this.error = why;
         this.log.warn('movies: ' + why);
         this._change();
@@ -610,8 +685,8 @@ class Player extends EventEmitter {
             }
             if (v.held && v.queue.length <= v.maxq / 2) { v.held = false; v.proc.stdout.resume(); }
             // the decoder far behind the sound: the picture starts again where the sound is (once in 15 s at most)
-            if (s.firstAt && !v.ended && this.late > 2 && Date.now() - (s.resyncAt || s.t0) > 15000) {
-                s.resyncAt = Date.now();
+            if (s.firstAt && !v.ended && this.late > 2 && ms() - (s.resyncAt || s.t0) > 15000) {
+                s.resyncAt = ms();
                 this.log.info('movies: picture ' + this.late.toFixed(1) + ' s behind, starting it again at ' + now.toFixed(1));
                 this._killVideo(v);
                 s.v = this._video(now + 0.5 * s.speed, false, true, s.speed > 1);
@@ -624,21 +699,35 @@ class Player extends EventEmitter {
         const picDone = !v || (v.ended && !v.queue.length);
         const soundDone = !s.sound || s.soundDead || (s.sound.pending && picDone);
         const d = this.duration;
-        if (picDone && (soundDone || (d && now > d + 2))) { this._ended(); return; }
+        if (picDone && (soundDone || (d && now > d + 2))) { this._over(now); return; }
         // the next frame's time (at most 40 ms away: the clock is the sound's, it may move on its own)
         let wait = 20;
         if (v && v.queue.length) wait = Math.max(2, Math.min(40, (v.queue[0].pts - now) * 1000 / s.speed));
         this.timer = setTimeout(() => { this.timer = null; this._pump(); }, wait);
     }
 
-    _ended() {
-        const s = this.sess;
+    /** Nothing more comes, at now (s): the film's end, or (well before it) a stick pulled out or not readable there. */
+    _over(now) {
+        const s = this.sess, gen = this.gen, d = this.duration;
+        const bad = IO_ERROR.test((s.v ? s.v.errText : '') + ' ' + (s.aerr || '')), early = d ? now < d - SHORT : bad;
         this._kill();
-        this.pos = this.duration || (s ? s.start : 0);
+        this.pos = now;
+        if (!early) { this._ended(); return; }
+        const broke = () => { this.emit('progress', this.pos); this._fail('The stick cannot be read. Play goes on from here once it can.', true); };
+        if (bad) { broke(); return; }
+        readable(this.file, now / d, (ok) => {
+            if (gen !== this.gen || this.state !== 'playing' || this.sess || this.seekTimer) return;
+            if (ok) this._ended(); else broke();
+        });
+    }
+
+    _ended() {
+        this._kill();
+        this.pos = this.duration || this.pos;
         this.state = 'ended';
         this._change();
         this.emit('ended');
     }
 }
 
-module.exports = { Player, probe, parseProbe, frameSize, frameRate, prepareBins, SIZES };
+module.exports = { Player, probe, keyGap, parseProbe, frameSize, frameRate, prepareBins, SIZES };

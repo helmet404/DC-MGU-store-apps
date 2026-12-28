@@ -2,7 +2,7 @@
   "id": "movies",
   "title": "Movies",
   "description": "Video player for films on a USB stick (MKV, MP4, MOV, AVI, WebM, MPG, TS, WMV and more), decoded with FFmpeg: folders, resume, speed (0.5x to 1.5x), sound tracks and subtitles. Films also play while the car moves, for passengers (Settings: While driving)",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "vendor": "helmet404",
   "loggingId": "OAA5",
   "mguHmi": ["ID7", "ID8"],

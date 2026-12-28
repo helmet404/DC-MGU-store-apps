@@ -11,11 +11,14 @@ tries to play directly first and uses the socket when that is refused (`apps/mov
   later, libasound opened at run time). One client at a time; a new one takes over.
 - Protocol: the client sends `play DEVICE RATE CHANNELS OUT_CHANNELS BUFFER_MS\n`, then interleaved S16LE PCM; the
   service answers with lines `open ...`, `pos FRAMES` (what the speakers played) every 50 ms, `end` or `err TEXT`.
+- `DEVICE` is a SmartX sink by its name (`plug:smartx:NAME`) or `default`; anything else is refused (since 1.0.2): any
+  program on the unit can connect to the socket, and ALSA device names can carry settings that run a command.
+- A client that closes its socket is not played on: what it sent before is dropped (since 1.0.2).
 - The car kit (`deploy-car.sh`) installs the same program as `mgu-movies-sound.service` instead, and leaves it out
   where this tool is installed.
 - Installed through the Store it starts at the next start of the head unit (the Store says so); an update keeps the
   running service and takes effect at the next start.
 - Removing it: uninstall it with the deploy tool; the service is gone after the next start of the head unit.
 
-Not tested on a car yet: whether the media channel plays without asking the HMI for audio focus (iDrive 8's
-DynamicMediaPlayer does that for other community players) is open.
+On iDrive 7 it plays in a car (1.0.1). Not tested on a car yet: 1.0.2, and iDrive 8, where it is open whether the media
+channel plays without asking the HMI for audio focus (its DynamicMediaPlayer does that for other community players).

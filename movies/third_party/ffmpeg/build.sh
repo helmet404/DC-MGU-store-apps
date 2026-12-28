@@ -58,7 +58,7 @@ DEMUX=matroska,mov,avi,mpegps,mpegts,flv,asf,ogg,mpegvideo,h264,hevc,m4v,mp3,aac
 VDEC=h264,hevc,mpeg1video,mpeg2video,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,h263i,h263p,flv,vp6,vp6a,vp6f,vp8,vp9,theora,wmv1,wmv2,wmv3,vc1,mjpeg,prores,dvvideo,rv30,rv40,svq3
 ADEC=aac,aac_latm,ac3,eac3,mp1,mp2,mp3,mp1float,mp2float,mp3float,opus,vorbis,flac,alac,dca,truehd,mlp,wmav1,wmav2,wmapro,cook,amrnb,amrwb,adpcm_ms,adpcm_ima_wav,adpcm_ima_qt,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_u8,pcm_f32le,pcm_f64le,pcm_alaw,pcm_mulaw,pcm_dvd,pcm_bluray
 # text subtitles (in the film or a .srt beside it): read out as SubRip, drawn by the app
-SDEC=subrip,srt,ass,ssa,mov_text,webvtt,text
+SDEC=subrip,srt,ass,ssa,movtext,webvtt,text
 FILTERS=buffer,abuffer,buffersink,abuffersink,scale,format,aformat,aresample,fps,null,anull,volume,setsar,transpose,hflip,vflip,trim,atrim,yadif,acompressor,atempo
 
 ./configure --prefix=/tmp/ffi \
@@ -73,6 +73,8 @@ FILTERS=buffer,abuffer,buffersink,abuffersink,scale,format,aformat,aresample,fps
     --extra-ldflags="-Wl,--as-needed -Wl,--dynamic-linker=$UNIT_LOADER" \
     > /tmp/configure.log 2>&1 || { tail -40 /tmp/configure.log; exit 1; }
 grep -i 'warning' /tmp/configure.log || true
+# a name configure does not know is only a warning there, and the film that needs it does not play
+if grep -q 'did not match anything' /tmp/configure.log; then exit 1; fi
 make -j"$jobs" >/tmp/make.log 2>&1 || { tail -60 /tmp/make.log; exit 1; }
 strip -o /out/ffmpeg ffmpeg
 strip -o /out/ffprobe ffprobe

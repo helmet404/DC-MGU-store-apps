@@ -15,7 +15,8 @@ for d in apps/movies kit/movies-audio kit/runtime kit/platform kit/tools/oapgen;
     rsync -a --delete --exclude .DS_Store --exclude __pycache__ "$from/$d/" "$to/$d/"
 done
 for f in LICENSE kit/tools/build.py kit/tools/pack_data.py kit/tools/localize.py kit/tools/locale-revisions.json \
-    kit/tools/test_movies_speakers.js third_party/ffmpeg/build.sh third_party/ffmpeg/mgu-pcm.c; do
+    kit/tools/test_movies_speakers.js kit/tools/test_movies_player.js kit/tools/bake_fonts.py third_party/ffmpeg/build.sh \
+    third_party/ffmpeg/mgu-pcm.c; do
     mkdir -p "$to/$(dirname "$f")"
     cp -p "$from/$f" "$to/$f"
 done

@@ -29,6 +29,7 @@ const { FrameFile } = require('./mgvf');
 const { AudioOut } = require('./audio');
 const { Speakers } = require('./speakers');
 const { Player, prepareBins } = require('./player');
+const { letters } = require('./letters');
 
 const W = 1600, H = 520, VID = 1;
 const ROW_H = 48, STRIDE = 54;
@@ -50,7 +51,7 @@ function bytes(n) {
 }
 /** s cut to w px with an ellipsis (from the start: keep its end). */
 function fit(cv, s, size, w, opt, fromStart) {
-    s = String(s);
+    s = letters(s);
     if (cv.textWidth(s, size, opt) <= w) return s;
     let n = s.length;
     if (fromStart) {
@@ -62,7 +63,7 @@ function fit(cv, s, size, w, opt, fromStart) {
 }
 /** Words of s in lines of at most w px (at most max lines; the last one cut). */
 function wrap(cv, s, size, w, opt, max) {
-    const words = String(s).split(/\s+/), lines = [];
+    const words = letters(s).split(/\s+/), lines = [];
     let cur = '';
     words.forEach((wd) => {
         const next = cur ? cur + ' ' + wd : wd;
@@ -77,7 +78,7 @@ function wrap(cv, s, size, w, opt, max) {
 function soundWords(note) {
     if (!note || !/^No sound: /.test(note)) return note;
     if (/not permitted|Permission denied|EACCES|EPERM|No such (file|device)|Unknown PCM|ENOENT|ENOEXEC|libasound|refused/i.test(note)) {
-        return 'No sound: the app may not use the car\'s audio here. The Movies sound service, which the car kit installs, gives it the way.';
+        return 'No sound: an app may not use the car\'s speakers by itself. Install "Movies sound" from the Store, then restart the head unit once.';
     }
     if (/stalled|takes no sound|did not answer/i.test(note)) return 'No sound: the car took none (another source may have the speakers). The film plays on without it.';
     return note;
@@ -129,18 +130,32 @@ mgu.run({
         try { resume = JSON.parse(fs.readFileSync(resumeFile, 'utf8')) || {}; } catch (e) { resume = {}; }
         let resumeDirty = false;
         const keyOf = (f) => f.path + '|' + (f.size || 0);
-        const saveResume = () => {
+        let saves = 0;
+        /** Written beside it, then in its place (the car may cut the power any time). atOnce: the app closes. */
+        const saveResume = (atOnce) => {
             if (!resumeDirty) return;
             resumeDirty = false;
+            const n = ++saves, tmp = resumeFile + (atOnce ? '.last' : '') + '.tmp';
             // the 400 newest
             const keys = Object.keys(resume).sort((a, b) => (resume[b].at || 0) - (resume[a].at || 0));
             keys.slice(400).forEach((k) => delete resume[k]);
-            fs.writeFile(resumeFile + '.tmp', JSON.stringify(resume), (err) => {
-                if (err) { log.warn('movies: resume.json: ' + err.message); return; }
-                fs.rename(resumeFile + '.tmp', resumeFile, () => {});
+            const text = JSON.stringify(resume), bad = (err) => log.warn('movies: resume.json: ' + err.message);
+            if (atOnce) {
+                try {
+                    const fd = fs.openSync(tmp, 'w');
+                    try { fs.writeSync(fd, text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+                    fs.renameSync(tmp, resumeFile);
+                } catch (e) { bad(e); }
+                return;
+            }
+            fs.open(tmp, 'w', (err, fd) => {
+                if (err) { bad(err); return; }
+                fs.writeFile(fd, text, (e1) => fs.fsync(fd, () => fs.close(fd, () => {
+                    if (e1) bad(e1); else if (n === saves) fs.rename(tmp, resumeFile, () => {});       // (else a newer one is there)
+                })));
             });
         };
-        setInterval(saveResume, 15000);
+        setInterval(() => saveResume(), 15000);
 
         /* ---------- the player ---------- */
         let frames = null, framesErr = null;
@@ -184,19 +199,25 @@ mgu.run({
 
         prepareBins(__dirname, ctx.dataDir, log).then((b) => {
             bins = b; binsDone = true;
+            if (/ready/.test(msg)) msg = '';
             log.info('movies: ffmpeg ' + (b ? 'from ' + (b.dir || 'the PATH') + ' (' + b.how + ')' : 'not found'));
             if (b && frames) {
                 audio.bin = b.dir || path.join(__dirname, 'bin');
                 player = new Player({ bin: b.dir, log, frames, audio, opts });
-                player.on('change', changed);
+                player.on('change', () => {
+                    // a film that got ready to play when it may not: the app was left meanwhile, or Stop all is on
+                    if (player.state === 'playing' && halted) player.pause();
+                    else if (player.state === 'playing' && !shown && settings.get('away') !== 'sound') { pausedBy = 'away'; player.pause(); }
+                    changed();
+                });
                 player.on('progress', (pos) => remember(pos));
                 player.on('ended', onEnded);
             }
             changed();
-        }).catch((e) => { binsDone = true; log.error('movies: binaries', e); changed(); });
+        }).catch((e) => { binsDone = true; if (/ready/.test(msg)) msg = ''; log.error('movies: binaries', e); changed(); });
 
         function remember(pos) {
-            if (!now || !player || !player.info || !settings.get('resume')) return;
+            if (!now || !player || !player.info || player.state === 'ended' || !settings.get('resume')) return;
             const d = player.duration;
             const k = keyOf(now.file);
             if (d && pos > d - 30) resume[k] = { done: true, dur: d, at: Date.now() };
@@ -214,15 +235,18 @@ mgu.run({
             if (!now) return false;
             const i = now.list.findIndex((f) => f.path === now.file.path), j = i + d;
             if (i < 0 || j < 0 || j >= now.list.length) return false;
-            playFile(now.list[j], now.list, true);
+            playFile(now.list[j], now.list);
             return true;
         }
-        function playFile(f, list, fromStart) {
+        /** Film f from where it was left (Settings: Resume), else from its start. */
+        function playFile(f, list) {
             if (!player) { msg = binsDone ? 'FFmpeg is missing: the app cannot play films' : 'Getting FFmpeg ready...'; changed(); return; }
+            // the film before: its place saved under its own name, then away with it
             if (now && player.info) remember(player.clock());
+            player.stop();
             now = { file: f, list: list || [f] };
             const r = resume[keyOf(f)];
-            const at = !fromStart && settings.get('resume') && r && !r.done && r.pos ? Math.max(0, r.pos - 3) : 0;
+            const at = settings.get('resume') && r && !r.done && r.pos ? Math.max(0, r.pos - 3) : 0;
             page = 1;
             wake();
             pausedBy = null;
@@ -305,17 +329,23 @@ mgu.run({
             { BTN_OPEN: 'Open', BTN_UP: 'Previous', BTN_DOWN: 'Next', BTN_BACK: 'Folder up' },
             { BTN_OPEN: 'Play / Pause', BTN_UP: 'Back 30 s', BTN_DOWN: 'On 30 s', BTN_BACK: 'Next film' },
         ];
-        function setLabels() { Object.keys(LABELS[page]).forEach((k) => { try { ui.text(k, LABELS[page][k]); } catch (e) { /* none */ } }); }
+        // (where the HMI's buttons are the controls there are no tabs to go back to the films with: the fourth button does)
+        const labelOf = (k) => (page === 1 && k === 'BTN_BACK' && !own ? 'Files' : LABELS[page][k]);
+        function setLabels() { Object.keys(LABELS[page]).forEach((k) => { try { ui.text(k, labelOf(k)); } catch (e) { /* none */ } }); }
         ['BTN_OPEN', 'BTN_UP', 'BTN_DOWN', 'BTN_BACK'].forEach((b) => ctx.hideButton(b));
         const moveCursor = (d) => { const n = rows().length; if (n) cursor = Math.max(0, Math.min(n - 1, cursor + d)); changed(); };
         ['BTN_OPEN', 'BTN_UP', 'BTN_DOWN', 'BTN_BACK'].forEach((b) => ui.onClick(b, wake));
         ui.onClick('BTN_OPEN', () => { if (page === 0) act(rows()[cursor]); else if (player) toggle(); });
         ui.onClick('BTN_UP', () => { if (page === 0) moveCursor(-1); else if (player) player.skip(-30); });
         ui.onClick('BTN_DOWN', () => { if (page === 0) moveCursor(1); else if (player) player.skip(30); });
-        ui.onClick('BTN_BACK', () => { if (page === 0) up(); else step(1); });
-        ctx.onTab((i) => {
-            // Files again: the folder up
-            if (i === 0 && page === 0) up();
+        ui.onClick('BTN_BACK', () => {
+            if (page === 0) up();
+            else if (own) step(1);
+            else { page = 0; refresh(); setLabels(); changed(); }
+        });
+        ctx.onTab((i, closed) => {
+            // Files again: the folder up (closed: the tap closed the settings over it, no more)
+            if (i === 0 && page === 0) { if (!closed) up(); }
             else if (i === 0) refresh();
             page = i === 1 ? 1 : 0;
             wake();
@@ -340,8 +370,9 @@ mgu.run({
 
         /* ---------- playing, the car, the app shown ---------- */
         let pausedBy = null;         // 'driving' | 'away': paused by the app, not by a press
+        let halted = false;          // Stop all is on: no film and no sound until it ends
         function toggle() {
-            if (!player || !player.info) return;
+            if (!player || !player.info || (halted && player.state !== 'playing')) return;
             if (player.state !== 'playing' && stopsFilm()) { msg = 'Films play while the car stands'; changed(); return; }
             pausedBy = null;
             player.toggle();
@@ -361,6 +392,13 @@ mgu.run({
         speakers.on('lost', () => {
             if (player && player.state === 'playing') { pausedBy = null; player.pause(); lost = true; changed(); }
         });
+        if (ctx.onPanic) ctx.onPanic((on) => {
+            halted = on;
+            if (!on) return;
+            pausedBy = null;
+            if (player && player.state === 'playing') player.pause();
+            if (speakers.wanted) speakers.release();
+        });
         let wasMoving = false;
         setInterval(() => {
             const m = driving();
@@ -368,7 +406,9 @@ mgu.run({
             if (!player) return;
             holdSpeakers();
             if (m && player.state === 'playing' && stopsFilm()) { pausedBy = 'driving'; player.pause(); }
-            else if (!stopsFilm() && pausedBy === 'driving' && player.state === 'paused') { pausedBy = null; player.play(); }
+            else if (!stopsFilm() && pausedBy === 'driving' && player.state === 'paused' && !halted && (shown || settings.get('away') === 'sound')) {
+                pausedBy = null; player.play();
+            }
             // how far, now and then (the app may be closed any time)
             if (player.state === 'playing') remember(player.clock());
         }, 1000);
@@ -376,6 +416,7 @@ mgu.run({
         let rootTimer = null;
         const visible = (on) => {
             shown = on;
+            drag = null;
             if (on) {
                 scanRoots();
                 if (!rootTimer) rootTimer = setInterval(scanRoots, 3000);
@@ -388,10 +429,14 @@ mgu.run({
             }
         };
         ui.onVisible((name, on) => { if (name === 'MAIN') visible(on); });
-        if (ui.onFocus) ui.onFocus((name, on) => { if (name === 'MAIN' && on) { changed(); setTimeout(changed, 600); } });
+        if (ui.onFocus) ui.onFocus((name, on) => {
+            if (name !== 'MAIN') return;
+            if (on) { changed(); setTimeout(changed, 600); } else drag = null;
+        });
         settings.onChange((key) => {
             if (player && ['maxRes', 'maxFps', 'fast', 'audioOut', 'night'].indexOf(key) >= 0) player.restart();
             if (player && key === 'speed') player.respeed();
+            if (player && key === 'subs') player.setSubs(settings.get('subs')).catch((e) => log.warn('movies: subtitles: ' + e));
             changed();
         });
 
@@ -402,6 +447,7 @@ mgu.run({
         const at = (x) => (bar && player && player.duration ? G.clamp((x - bar.x) / bar.w, 0, 1) * player.duration : 0);
         ctx.onTouch((phase, x, y) => {
             if (phase === 1) {
+                drag = null;             // (one that never ended: the screen went from under the finger)
                 if (page !== 1 || !area || y < area.y) return false;
                 if (!osd) {
                     if (inside(sign, x, y)) return false;
@@ -552,7 +598,7 @@ mgu.run({
             else if (!pl) centre('Films cannot be played', framesErr ? 'The frame file: ' + framesErr : 'FFmpeg (bin/ffmpeg) is missing or does not run here');
             else if (!pl.file) { icon(cv, 'film', cx, cy - 30, 34, withAlpha(t.text, 0.4)); cv.text('Choose a film in Files', cx, cy + 40, 24, t.dim, { align: 'center' }); }
             else if (state === 'probing') centre('Opening...');
-            else if (state === 'error') centre('Cannot play this film', pl.error || '');
+            else if (state === 'error') centre(pl.broke ? 'The film stopped here' : 'Cannot play this film', pl.error || '');
             else if (moving) centre(settings.get('driving') === 'sound' ? 'Sound only while driving' : 'Paused while driving', 'The picture shows when the car stands');
             else if (!canVideo) centre('No picture here', 'Films need the GPU renderer (Settings: Renderer, GPU)');
             else if (!v) { icon(cv, 'film', cx, cy - 20, 30, withAlpha(t.text, 0.4)); cv.text('Sound only', cx, cy + 40, 22, t.dim, { align: 'center' }); }
@@ -572,10 +618,10 @@ mgu.run({
             const sub = ready && !moving ? pl.subtitle() : null;
             if (sub && sub.length) {
                 const size = G.clamp(vh * 0.062, 18, 34), room = Math.max(vw, Math.min(st.w, 1000)) - 40;
-                const low = Math.min(vy + vh / 2 - 16, (bare ? all.y + all.h : top) - 14);
-                sub.forEach((line, i) => {
-                    const s = fit(cv, line, size, room, LIT);
-                    const ly = low - (sub.length - 1 - i) * size * 1.3;
+                const low = Math.min(vy + vh / 2 - 16, (bare ? all.y + all.h : controls ? top - 28 : top) - 14);
+                const lines = [].concat.apply([], sub.map((l) => wrap(cv, l, size, room, LIT, 3))).slice(0, 4);
+                lines.forEach((s, i) => {
+                    const ly = low - (lines.length - 1 - i) * size * 1.3;
                     const lw = cv.textWidth(s, size, LIT);
                     cv.roundRect(cx - lw / 2 - 10, ly - size * 0.95, lw + 20, size * 1.25, 4, '#000000a6');
                     cv.text(s, cx, ly, size, '#ffffff', { literal: true, align: 'center' });
@@ -683,7 +729,7 @@ mgu.run({
             drawnV = version; drawnKey = key; gliding = false;
             const t = ctx.theme();
             const cv = ctx.canvas(W, H).clear(page === 1 ? '#000000' : t.bg);
-            own = !!cv.own;
+            if (own !== !!cv.own) { own = !!cv.own; setLabels(); }
             if (page === 0) drawFiles(cv, t); else drawPlayer(cv, t);
             const playing = pl && pl.state === 'playing';
             G.frame(cv, t, ['Files', 'Player'], page, [playing && page === 0 && { text: 'Playing', color: 'accent' }, driving() && { text: 'Driving' }]);
@@ -697,9 +743,9 @@ mgu.run({
         if (roots.length === 1) open(roots[0].path);
         render(true).catch((e) => log.warn('first render: ' + e));
         // the app closing: where the film was, and the frame file gone
-        const bye = () => { try { if (player) { player.stop(); } saveResume(); if (frames) frames.close(); } catch (e) { /* closing */ } };
-        process.on('exit', bye);
+        const keep = () => { try { if (player) player.stop(); saveResume(true); } catch (e) { /* closing */ } };
+        process.on('exit', () => { keep(); try { if (frames) frames.close(); } catch (e) { /* closing */ } });
         // the car's own source back on the speakers (the app ends 0.2 s after this)
-        if (ctx.app && ctx.app.on) ctx.app.on('shutdown', () => { if (speakers.wanted) speakers.release(); });
+        if (ctx.app && ctx.app.on) ctx.app.on('shutdown', () => { keep(); if (speakers.wanted) speakers.release(); });
     },
 });

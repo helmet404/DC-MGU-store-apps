@@ -17,7 +17,7 @@
  *   iDrive 8  plug:smartx:MediaSink_AudioOut_Front_CF_48_COMBINED_STEREO_MULTICHANNEL  (8: L/R on every pair)
  *
  *   const out = new AudioOut({ bin, log });
- *   const s = out.start(device, ffmpegStdout)   // s.on('open' | 'pos' (frames) | 'end' | 'err' (text))
+ *   const s = out.start(device, ffmpegStdout, bufMs, () => volume)   // s.on('open' | 'pos' (frames) | 'end' | 'err' (text))
  *   s.stop()
  */
 const net = require('net');
@@ -33,6 +33,19 @@ const DEVICES = {
     default: { dev: 'default', outch: 2, name: 'ALSA default' },
 };
 const SOCKET = '/run/mgu-pcm/pcm.sock';
+const AHEAD = Math.round(0.3 * RATE);       // frames sent before they are heard: the volume (and a pause, with a service
+const PIECE = 9600;                         // before 1.0.2) take effect after them. PIECE: bytes sent at once
+const NONE = Buffer.alloc(0);
+
+/** S16 samples times g, clipped, in place. */
+function loud(b, g) {
+    if (g === 1) return b;
+    for (let i = 0; i + 1 < b.length; i += 2) {
+        const v = Math.round(b.readInt16LE(i) * g);
+        b.writeInt16LE(v > 32767 ? 32767 : v < -32768 ? -32768 : v, i);
+    }
+    return b;
+}
 
 /** One stream: PCM from src (a readable) to the device; events from mgu-pcm's lines. */
 class Stream extends EventEmitter {
@@ -85,8 +98,9 @@ class AudioOut {
     /**
      * Play src (readable: S16LE stereo 48 kHz) to dev ({ dev, outch }). The stream emits 'open' once the
      * device took it, then 'pos'; 'err' when no route got sound out (each tried in turn), 'end' at the end.
+     * volume() (0..2, 1: as it is): asked for each piece.
      */
-    start(dev, src, bufMs) {
+    start(dev, src, bufMs, volume) {
         const s = new Stream();
         const routes = this.routes();
         const tryNext = (why) => {
@@ -96,9 +110,31 @@ class AudioOut {
             const ms = dev.bufMs || bufMs;
             const one = r === 'direct' ? this._direct(dev, ms) : this._socket(dev, ms);
             s.inner = one;
-            let opened = false;
-            one.on('open', (x) => { opened = true; this.route = r; delete this.failed[r]; s.opened = true; s.emit('open', x); src.pipe(one.sink); });
-            one.on('pos', (f) => { s.frames = f; s.emit('pos', f); });
+            // sent: bytes; rest: those read and not sent yet. No more is read while some wait: the decoder slows down
+            let opened = false, sent = 0, rest = NONE, over = false;
+            const send = () => {
+                while (rest.length && sent / (2 * CH) - s.frames <= AHEAD) {
+                    const n = Math.min(PIECE, over && rest.length < 2 * CH ? rest.length : rest.length - rest.length % (2 * CH));
+                    if (!n) break;
+                    one.sink.write(loud(rest.slice(0, n), volume ? volume() : 1));
+                    rest = rest.slice(n); sent += n;
+                }
+                if (rest.length >= 2 * CH) return;
+                if (!over) src.resume(); else if (!rest.length) one.sink.end();
+            };
+            one.on('open', (x) => {
+                opened = true; this.route = r; delete this.failed[r]; s.opened = true; s.emit('open', x);
+                if (s.stopped) return;
+                src.on('data', (d) => {
+                    if (s.stopped) return;
+                    rest = rest.length ? Buffer.concat([rest, d]) : d;
+                    src.pause();
+                    send();
+                });
+                src.on('end', () => { over = true; if (!s.stopped) send(); });
+                src.resume();
+            });
+            one.on('pos', (f) => { s.frames = f; if (opened && !s.stopped && rest.length) send(); s.emit('pos', f); });
             one.on('end', () => s._finish('end'));
             one.on('err', (e) => {
                 this.failed[r] = e;
@@ -109,7 +145,8 @@ class AudioOut {
         };
         s.stop = () => {
             s.stopped = true;
-            try { src.unpipe(); } catch (e) { /* ok */ }
+            // read to its end: a decoder killed with sound still waiting would keep its pipe open
+            try { src.resume(); } catch (e) { /* ok */ }
             if (s.inner) s.inner.kill();
             s.done = true;
         };
@@ -143,7 +180,7 @@ class AudioOut {
         c.on('connect', () => c.write(['play', dev.dev, RATE, CH, dev.outch, bufMs || 120].join(' ') + '\n'));
         c.on('data', (d) => s._lines(d));
         c.on('error', (e) => s._finish('err', e.message));
-        c.on('close', () => s._finish('end'));
+        c.on('close', () => s._finish('err', 'the sound service closed'));      // (its "end" line came before, at the end)
         s.kill = () => { s.done = true; try { c.destroy(); } catch (e) { /* gone */ } };
         return s;
     }
