@@ -20,13 +20,15 @@
  *   - de.bmw.body.Light: the BC button on the left stalk (shared/bc_button.js);
  *   - VehicleCondition: the switch-off guard (shared/vehicle_state.js);
  *   - de.bmw.dass.TrafficSignRecognition: the speed limit the car's own Speed Limit Info shows (dc_sign.js);
- *   - FES statusActualValueTorque2: the engine's torque at the crankshaft (kit/car.js 'torque'); the engine's power from it
- *     and the revs, plus the electric motor's (powerOf below);
+ *   - FES statusActualValueTorque2: the engine's torque at the crankshaft (kit/car.js 'torque'); the electric motor's comes on top
+ *     (driveOf below);
  *   - DisplayDataServer functionalLibraryData (the record BMW's HUD and cluster draw from, sent with the HUD off too): the
  *     cruise control or speed limiter (cruiseOf below), beside the cluster's gear kit/car.js reads from it;
  *   - over the head unit's read-only diagnostic link (kit/readonly-diag.js, reads only): boost from the engine unit when the
  *     sport display sends none, oil pressure (app.json config.dme.oilP candidates), the fuel level as a percentage (OBD 2F),
- *     a plug-in hybrid's battery charge (SME 0x07, DDBC), its voltage and current (DD68, DD69) while the power gauge is up.
+ *     a plug-in hybrid's battery charge (SME 0x07, DDBC), and while the torque and power gauges
+ *     are up the electric motor's own torque and speed (EME 0x1A, DEA7) or, without them, the battery's voltage and current
+ *     (DD68, DD69).
  *     Each is asked only while the theme shows it.
  * The electric range: the charge times the km per % learnt from this car's own driving with the engine off, Electric or Hybrid mode (evrange2.json).
  *
@@ -99,7 +101,10 @@ const HV_SOC = { ecu: 0x07, did: 'DDBC', bytes: 2, at: 0, factor: 0.1, offset: 0
  * X5 45e): 1/100 V, and 1/100 A signed, negative while the battery gives power. */
 const HV_VOLT = { ecu: 0x07, did: 'DD68', bytes: 2, at: 0, factor: 0.01, offset: 0, min: 100, max: 500, timeoutMs: 500 };
 const HV_AMP = { ecu: 0x07, did: 'DD69', bytes: 4, at: 0, factor: 0.01, offset: 0, signed: true, min: -600, max: 600, timeoutMs: 500 };
-const HVP_EVERY_MS = 400, HVP_RETRY_MS = 30000, HVP_STALE_MS = 2500, VOLT_EVERY_MS = 5000;
+/* The electric motor's own unit: BMW's AE_ELEKTRISCHE_MASCHINE, as OVMS decodes it on the i3: speed (x 0.5 - 5000 rpm), torque
+ * now (signed, x 0.5 Nm), torque asked for, mode. Not seen on a 330e yet: checked against the battery's power (_motorCheck). */
+const MOTOR = { ecu: 0x1A, did: 0xDEA7, timeoutMs: 500 };
+const HVP_EVERY_MS = 250, HVP_RETRY_MS = 30000, HVP_STALE_MS = 2500, VOLT_EVERY_MS = 5000, MOTOR_RETRY_MS = 60000, CHECK_EVERY_MS = 5000;
 const FUEL_OBD = { obd: '2F', bytes: 1, at: 0, factor: 100 / 255, offset: 0, min: 0, max: 100, timeoutMs: 1000 };
 const HV_EVERY_MS = 5000, HV_PROBE_MS = 60000, HV_STALE_MS = 20000;
 const FUEL_EVERY_MS = 10000, FUEL_RETRY_MS = 300000, FUEL_STALE_MS = 60000;
@@ -186,20 +191,40 @@ function cruiseOf(r) {
 }
 
 /**
- * The car's power now, kW: what the engine makes (torque x revs) plus what the electric motor adds. No signal gives the
- * motor's own power, so it is estimated from the battery's: what the battery gives, less the car's own consumers (auxKw),
- * times the motor's and its electronics' efficiency (eff). Standing still the battery only feeds the consumers, and while it
- * charges (recuperation, or the engine charging it) the motor adds nothing: 0 then, never a minus.
- * r: { torque (Nm), rpm, speed (km/h), battKw (+ giving, null unknown), hybrid }. null when nothing is known, and also when a
- * hybrid drives with its engine off and the battery doesn't answer (0 would be wrong). Pure.
+ * The electric motor's unit's reply to DEA7 -> { nm, rpm, kw } or null (refused, too short, out of a motor's range). nm and
+ * kw: + while the motor drives the car, whichever way round it counts its turns; - while it recuperates or charges. Pure.
  */
-function powerOf(r, cfg) {
-    const aux = cfg && isNum(cfg.auxKw) ? cfg.auxKw : 0.5, eff = cfg && isNum(cfg.eff) ? cfg.eff : 0.9;
-    const off = isNum(r.rpm) && r.rpm < 300;
-    const engine = off ? 0 : isNum(r.torque) && isNum(r.rpm) ? Math.max(0, r.torque * r.rpm / 9549) : null;
-    const motor = !r.hybrid || !isNum(r.battKw) ? null : r.speed >= 1 ? Math.max(0, (r.battKw - aux) * eff) : 0;
-    if (engine === null || (off && r.hybrid && motor === null && r.speed >= 1)) return null;
-    return engine + (motor || 0);
+function motorOf(u) {
+    if (!u || u[0] !== 0x62 || ((u[1] << 8) | u[2]) !== MOTOR.did || u.length < 7) return null;
+    const rpm = ((u[3] << 8) | u[4]) * 0.5 - 5000, raw = (u[5] << 8) | u[6], nm = (raw >= 0x8000 ? raw - 0x10000 : raw) * 0.5;
+    if (rpm <= -4999 || rpm > 10000 || Math.abs(nm) > 500) return null;         // all zeros, FFFF: no reading
+    return { nm: rpm < -10 ? -nm : nm, rpm: Math.abs(rpm), kw: nm * rpm / 9549 };
+}
+
+/**
+ * The car's torque (Nm, at the gearbox's input, where the 330e's engine and motor both turn) and power (kW) now: the engine's
+ * plus what the electric motor adds. { nm, kw }, each null when unknown. Pure.
+ * r: { torque (the engine's, Nm), rpm, speed (km/h), hybrid,
+ *      motor   { nm, kw } from the motor's own unit (motorOf), null when it doesn't answer; then an estimate from
+ *      battKw  the battery's power (+ giving, null unknown): less the car's own consumers (auxKw), times the motor's and its
+ *              electronics' efficiency (eff); standing still the battery only feeds the consumers;
+ *      kRpm    revs per km/h in the gear engaged (null unknown), for the motor's speed while the engine is off }
+ * While the motor recuperates or charges it adds nothing: 0 then, never a minus. A hybrid driving with its engine off and
+ * nothing known of its motor gives null: 0 would be wrong.
+ */
+function driveOf(r, cfg) {
+    const c = cfg || {}, aux = isNum(c.auxKw) ? c.auxKw : 0.5, eff = isNum(c.eff) ? c.eff : 0.9, maxNm = isNum(c.maxNm) ? c.maxNm : 265;
+    const off = isNum(r.rpm) && r.rpm < 300, known = isNum(r.torque) && isNum(r.rpm);
+    const eNm = off ? 0 : known ? Math.max(0, r.torque) : null, eKw = off ? 0 : known ? eNm * r.rpm / 9549 : null;
+    let mNm = 0, mKw = 0;
+    if (r.hybrid && r.motor) { mNm = Math.max(0, r.motor.nm); mKw = Math.max(0, r.motor.kw); }
+    else if (r.hybrid && isNum(r.battKw)) {
+        mKw = r.speed >= 1 ? Math.max(0, (r.battKw - aux) * eff) : 0;
+        const turns = off ? (isNum(r.kRpm) ? r.kRpm * r.speed : 0) : r.rpm;
+        mNm = mKw === 0 ? 0 : turns > 0 ? Math.min(maxNm, mKw * 9549 / turns) : null;
+    } else if (r.hybrid && off && r.speed >= 1) { mNm = null; mKw = null; }
+    const add = (a, b) => (a === null || b === null ? null : a + b);
+    return { nm: add(eNm, mNm), kw: add(eKw, mKw) };
 }
 
 class DcData {
@@ -216,7 +241,8 @@ class DcData {
         this.boostFes = null; this.boostFesAt = 0; this.boostDme = null; this.boostDmeAt = 0;
         this.oilP = null; this.oilPAt = 0;
         this.hvSoc = null; this.hvSocAt = 0; this.hvSeen = false;
-        this.hvVolt = null; this.battKw = null; this.battKwAt = 0; this.battLogAt = 0; this.battLogged = 0;
+        this.hvVolt = null; this.battKw = null; this.battKwAt = 0; this.motorLogAt = 0; this.motorLogged = 0;
+        this.motor = null; this.motorAt = 0; this.motorBad = false; this.motorOff = 0;
         this.mode = null; this.fesWorks = false; this.mDrive = false; this.modeRaw = null;
         this.program = null;
         this.media = { title: '', artist: '', album: '', elapsed: 0, total: 0, at: 0, moved: 0 };
@@ -350,6 +376,7 @@ class DcData {
             media: this.media.title ? { title: this.media.title, artist: this.media.artist, album: this.media.album, elapsed: this._elapsed(), total: this.media.total } : null,
             torque: isNum(d.torque) ? d.torque : null,
             battKw: isNum(this.battKw) && now - this.battKwAt < HVP_STALE_MS ? this.battKw : null,
+            motor: this.motor && !this.motorBad && now - this.motorAt < HVP_STALE_MS ? this.motor : null,
             cruise: this.cruise,
             carSpeedUnit: this.carUnits.speed === 'MEILEN' ? 'mph' : this.carUnits.speed === 'KILOMETER' ? 'km/h' : null,   // the cruise set speed's
             hybrid: this.hvSeen || this.phev(),
@@ -377,8 +404,9 @@ class DcData {
         const ready = this.vstate.state === 10;
         s.eDrive = this.phev() && !(s.rpm >= 300) && (ready || s.speed > 0.5 || (demo && isElectric(s.mode)));
         s.evRangeKm = isNum(s.hvSoc) ? s.hvSoc * this._kmPerPct() : null;
-        // the engine's and the electric motor's power together (kW; 1 kW = 1.341 hp)
-        s.powerKw = powerOf({ torque: s.torque, rpm: s.rpm, speed: s.speed, battKw: s.battKw, hybrid: this.phev() }, this.cfg.motor);
+        // the engine's and the electric motor's torque and power together (Nm; kW, 1 kW = 1.341 hp)
+        const all = driveOf({ torque: s.torque, rpm: s.rpm, speed: s.speed, motor: s.motor, battKw: s.battKw, kRpm: this._kRpm(d.gear), hybrid: this.phev() }, this.cfg.motor);
+        s.driveNm = all.nm; s.powerKw = all.kw;
         return s;
     }
 
@@ -515,32 +543,57 @@ class DcData {
         return Math.min(m.total, m.elapsed + run);
     }
 
-    /** The battery's power, kW (+ giving). Logged every 10 s (an hour's worth per start), beside the engine's torque and revs: with
-     *  the engine off, a torque well above 0 would mean the car's torque already counts the motor, and we'd count it twice. */
-    _battPower(kw) {
-        const t = Date.now(), d = this.car.data();
-        if (this.battLogAt === 0) this.log.info('electric motor: the battery unit gives its power (SME 0x07, DD68 x DD69)');
-        this.battKw = kw; this.battKwAt = t;
-        if (t - this.battLogAt < 10000 || this.battLogged >= 360) return;
-        this.battLogAt = t; this.battLogged++;
+    /** Revs per km/h of the gearbox's input (the motor's speed) in a gear: as the kit learnt it from this car's own driving
+     *  with the engine on, else from the gearbox's ratios, final drive and tyres (config.motor). null without a gear. */
+    _kRpm(gear) {
+        if (!(gear >= 1)) return null;
+        const learnt = this.car.guess && this.car.guess.ratio ? this.car.guess.ratio(gear) : null;
+        if (isNum(learnt)) return learnt;
+        const c = this.cfg.motor || {}, g = (c.gears || [])[gear - 1];
+        return isNum(g) && isNum(c.finalDrive) && c.wheelM > 0 ? g * c.finalDrive * 1000 / 60 / c.wheelM : null;
+    }
+
+    /**
+     * Is the motor's own reading believable? Its identifier was decoded on another BMW, so it is held against the battery's
+     * power every 5 s while driving: with the battery giving or taking over 8 kW, the motor's must point the same way and be
+     * within 0.4 to 2 times what the battery's says. Five misses in a row: the estimate from the battery for the rest of this start.
+     */
+    _motorCheck(battKw) {
+        const m = this.motor, c = this.cfg.motor || {}, d = this.car.data();
+        if (!m || this.motorBad || !(d.speed >= 5) || Math.abs(battKw) < 8) return;
+        const eff = isNum(c.eff) ? c.eff : 0.9, want = battKw > 0 ? (battKw - (isNum(c.auxKw) ? c.auxKw : 0.5)) * eff : battKw / eff;
+        const k = m.kw / want;
+        this.motorOff = k >= 0.4 && k <= 2 ? 0 : this.motorOff + 1;
+        if (this.motorOff < 5) return;
+        this.motorBad = true;
+        this.log.info('electric motor: its unit\'s reading (' + m.nm + ' Nm at ' + m.rpm + ' rpm, ' + m.kw.toFixed(1) + ' kW) doesn\'t fit the battery\'s ' + battKw.toFixed(1) + ' kW; estimated from the battery instead');
+    }
+
+    /** What the torque and power gauges are made of, logged every 10 s (an hour's worth per start). With the engine off, an
+     *  engine torque that follows the motor's would mean the car's own torque already counts the motor. */
+    _motorLog() {
+        const t = Date.now(), d = this.car.data(), m = this.motor;
+        if (t - this.motorLogAt < 10000 || this.motorLogged >= 360) return;
+        this.motorLogAt = t; this.motorLogged++;
         const n = (v, k) => (isNum(v) ? v.toFixed(k || 0) : '--');
-        this.log.info('power raw: battery ' + kw.toFixed(1) + ' kW, engine ' + n(d.torque) + ' Nm at ' + n(d.rpm) + ' rpm, ' + n(d.speed) + ' km/h');
+        this.log.info('power raw: engine ' + n(d.torque) + ' Nm at ' + n(d.rpm) + ' rpm, motor ' + (m && t - this.motorAt < HVP_STALE_MS ? n(m.nm) + ' Nm at ' + n(m.rpm) + ' rpm (' + n(m.kw, 1) + ' kW)' : '--') +
+            ', battery ' + n(this.battKw, 1) + ' kW, ' + n(d.speed) + ' km/h, gear ' + n(d.gear));
     }
 
     /** The read-only diagnostic link: boost, oil pressure, fuel % and the hybrid battery, each only while it is wanted. */
     _startDiag() {
         const dme = this.cfg.dme || {};
         const list = (k) => (Array.isArray(dme[k]) ? dme[k] : []);
-        let rd;
+        let rd, link;
         try {
             const { ReadOnlyDiag } = require('./kit/readonly-diag');
             const { DidReader } = require('./kit/dids');
-            const link = new ReadOnlyDiag(this.ctx.signals, this.log, { silentAfter: Infinity });
+            link = new ReadOnlyDiag(this.ctx.signals, this.log, { silentAfter: Infinity });
             Promise.resolve().then(() => link.init()).catch((e) => this.log.info('engine unit link not available: ' + (e && e.message || e)));
             rd = new DidReader(link, { ecu: dme.ecu || 18 });
         } catch (e) { this.log.info('diagnostic readings off: ' + (e && e.message || e)); return; }
         let busy = false, baro = 101.3, baroAt = 0;
-        const ask = { fuel: 0, hv: 0, oilP: 0, power: 0, volt: 0 }, miss = { fuel: 0, hv: 0, oilP: 0, power: 0 };
+        const ask = { fuel: 0, hv: 0, oilP: 0, power: 0, volt: 0, motor: 0, batt: 0 }, miss = { fuel: 0, hv: 0, oilP: 0, power: 0, motor: 0 };
         this.diagTimer = setInterval(() => {
             if (busy || this.demo()) return;
             const now = Date.now();
@@ -550,8 +603,8 @@ class DcData {
                 // once a minute, so the BC button learns there is one
                 hv: now - ask.hv >= ((this.wants.hv || this.phev()) && miss.hv < 3 ? HV_EVERY_MS : HV_PROBE_MS),
                 oilP: this.wants.oilP && list('oilP').length > 0 && now - ask.oilP >= (miss.oilP >= 3 ? OILP_RETRY_MS : OILP_EVERY_MS),
-                // the battery's power, for the power gauge: only while it is on screen
-                power: this.wants.power && this.phev() && now - ask.power >= (miss.power >= 5 ? HVP_RETRY_MS : HVP_EVERY_MS),
+                // the electric motor, for the torque and power gauges: only while they are on screen
+                power: this.wants.power && this.phev() && now - ask.power >= (miss.power >= 5 && (miss.motor >= 3 || this.motorBad) ? HVP_RETRY_MS : HVP_EVERY_MS),
                 boost: this.wants.boost && list('boost').length > 0 && now - this.boostFesAt >= FRESH_MS,
             };
             if (!want.fuel && !want.hv && !want.oilP && !want.boost && !want.power) return;
@@ -574,14 +627,29 @@ class DcData {
                 }
                 if (want.power) {
                     ask.power = now;
-                    // the voltage moves slowly: every 5 s; the current each time
-                    if (!isNum(this.hvVolt) || now - ask.volt >= VOLT_EVERY_MS) {
-                        const u = await rd.read(HV_VOLT);
-                        if (isNum(u)) { this.hvVolt = u; ask.volt = now; }
+                    // the motor's own unit; one that doesn't answer is asked again once a minute
+                    if (!this.motorBad && (miss.motor < 3 || now - ask.motor >= MOTOR_RETRY_MS)) {
+                        ask.motor = now;
+                        const u = await link.read(MOTOR.ecu, MOTOR.did, MOTOR.timeoutMs).catch(() => null), m = motorOf(u);
+                        if (m) {
+                            if (!this.motorAt) this.log.info('electric motor: its own unit gives torque and speed (EME 0x1A, DEA7)');
+                            this.motor = m; this.motorAt = Date.now(); miss.motor = 0;
+                        } else if (++miss.motor === 3) this.log.info('electric motor: no torque from its own unit (EME 0x1A, DEA7: ' + (u ? u.map((x) => x.toString(16)).join(' ') : 'no reply') + '), estimated from the battery');
                     }
-                    const a = isNum(this.hvVolt) ? await rd.read(HV_AMP) : null;
-                    if (isNum(a)) { this._battPower(-a * this.hvVolt / 1000); miss.power = 0; }
-                    else if (++miss.power === 5) this.log.info('electric motor: the battery unit gives no voltage or current (SME 0x07, DD68 / DD69), the power gauge shows the engine alone; asked every 30 s');
+                    // the battery's power: the estimate's source when the motor's unit is no help, else a check on it every 5 s
+                    const direct = !this.motorBad && this.motorAt > 0 && miss.motor === 0;
+                    if (!direct || now - ask.batt >= CHECK_EVERY_MS) {
+                        ask.batt = now;
+                        // the voltage moves slowly: every 5 s; the current each time
+                        if (!isNum(this.hvVolt) || now - ask.volt >= VOLT_EVERY_MS) {
+                            const v = await rd.read(HV_VOLT);
+                            if (isNum(v)) { this.hvVolt = v; ask.volt = now; }
+                        }
+                        const a = isNum(this.hvVolt) ? await rd.read(HV_AMP) : null;
+                        if (isNum(a)) { this.battKw = -a * this.hvVolt / 1000; this.battKwAt = Date.now(); miss.power = 0; if (direct) this._motorCheck(this.battKw); }
+                        else if (++miss.power === 5) this.log.info('electric motor: the battery unit gives no voltage or current (SME 0x07, DD68 / DD69)' + (direct ? '' : ', the gauges show the engine alone'));
+                    }
+                    this._motorLog();
                 }
                 if ((want.oilP || want.boost) && now - baroAt > 60000 && list('baro').length) {
                     baroAt = now;
@@ -608,5 +676,6 @@ DcData.isElectric = isElectric;
 DcData.tyreTargets = tyreTargets;
 DcData.cornersOf = cornersOf;
 DcData.cruiseOf = cruiseOf;
-DcData.powerOf = powerOf;
+DcData.motorOf = motorOf;
+DcData.driveOf = driveOf;
 module.exports = DcData;

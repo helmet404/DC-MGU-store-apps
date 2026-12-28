@@ -69,7 +69,7 @@ What's new in 1.2:
 
 - Cruise control, Active Cruise Control (with its distance bars) and the speed limiter, with the set speed.
 - Now playing with an album tile, over the map or in its place.
-- A third gauge view: boost, torque and power. Power counts the engine and the electric motor together (1.2.1).
+- A third gauge view: boost, torque and power. Torque and power count the engine and the electric motor together (1.2.2).
 - The drive mode above now playing, and the fuel % beside the range.
 - BMW's own map in the window while Waze isn't connected.
 - The frame steps round BMW's warning-light box at the top right, where the parking brake's (P) shows.
@@ -84,7 +84,7 @@ A few things were built from other owners' research and need one look on your ca
 - **XtraBoost.** The badge shows XTRABOOST for both codes the car might send for it. Each mode change is logged as `drive mode: XTRABOOST (code 28)`, so the log shows which code the car sends.
 - **Speed limit sign.** The log's first `speed limit event` lines show the car's raw signal.
 - **Cruise control and the speed limiter.** Built from the cluster's display data codes. Each change is logged as `cruise raw: …`, so the log shows what the car sends if one looks wrong.
-- **Power.** The electric motor's share is estimated from the battery's voltage and current. The log's `power raw:` lines show both beside the engine's torque: with the engine off, the torque should read about 0. If it doesn't, the car already counts the motor in it.
+- **Torque and power** of the engine and the electric motor together. Flat out in Sport or XtraBoost a 330e makes up to 420 Nm and 292 hp: if the gauges go well past that, the electric motor is counted twice. The log's `electric motor:` line says whether the motor's own unit answers or it is estimated from the battery, and the `power raw:` lines show each part.
 - **BMW's own map** (when Waze isn't connected) shows through where the KOMBI puts its map. If it sits offset, change `config.stockMap` in `apps/dc/app.json`.
 - **Electric range** starts at 22 mi on a full charge and learns from your engine-off driving. The log's `electric range:` lines show what it has learnt.
 - **Oil pressure** reads "--" until its engine-unit IDs are known. They go in `config.dme.oilP` in `apps/dc/app.json`.

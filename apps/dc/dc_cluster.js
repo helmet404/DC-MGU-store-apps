@@ -16,7 +16,7 @@
  * service's 16 MiB of pixel memory, which every app on the car shares.
  *
  * The BC button on the left stalk cycles the gauge panel: boost and oil temperature, water temperature and oil pressure,
- * then boost, torque and power (three thinner rows; the engine's torque, and the power of the engine and the electric motor together). The stock cluster still
+ * then boost, torque and power (three thinner rows; of the engine and the electric motor together). The stock cluster still
  * takes its own BC step under us; an app can't stop that.
  *
  * The cruise control or speed limiter shows in the frame's upper part, as BMW's own cluster shows it: its kind, its set
@@ -207,7 +207,7 @@ class DcCluster {
                     frac: frac(v, 0, 6), warn: isNum(v) && isNum(s.rpm) && s.rpm > 500 && v < 0.8 };
             }
             case 'torque': {
-                const v = s.torque, lb = this.settings.get('torqueUnits') === 'lbft', max = Number(this._gauge('torqueNm')) || 400;
+                const v = s.driveNm, lb = this.settings.get('torqueUnits') === 'lbft', max = Number(this._gauge('torqueNm')) || 450;
                 return { label: 'TORQUE', value: isNum(v) ? String(Math.round(lb ? v * 0.737562 : v)) : '--', unit: lb ? 'lb-ft' : 'Nm',
                     frac: frac(v, 0, max), warn: false };
             }
