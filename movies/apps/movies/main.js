@@ -5,8 +5,10 @@
  * Files   the sticks the head unit mounted (usb.js: /proc/mounts, /media/<label>), their folders and the video files
  *         in them (MKV, MP4, MOV, AVI, WebM, MPG, TS, WMV, FLV, 3GP, OGV ...): a film tapped (or opened with the
  *         controller) plays; one played before shows how far, and starts there again (Settings: Resume).
- * Player  the film as large as the page allows beside its controls: play / pause, 30 s back and on, the film
- *         before and after in its folder, the seek bar (tap or drag), the sound track, subtitles, volume.
+ * Player  the film as large as the screen under the header allows. Its controls lie over its bottom and go away 4 s
+ *         after the last touch while it plays (a tap or a turn of the controller brings them back, a tap on the
+ *         picture sends them off): play / pause, 30 s back and on, the film before and after in its folder, the
+ *         seek bar (tap or drag), the sound track, subtitles, volume.
  *
  * Decoding is FFmpeg (bin/ffmpeg, bin/ffprobe: built by third_party/ffmpeg/build.sh, LGPL; player.js): its frames go
  * to a frame file the GPU renderer shows itself (kit runtime ctx.video, renderer protocol "Video"), its sound through
@@ -30,6 +32,7 @@ const { Player, prepareBins } = require('./player');
 
 const W = 1600, H = 520, VID = 1;
 const ROW_H = 48, STRIDE = 54;
+const HIDE_MS = 4000;            // the player's controls: gone this long after the last touch or turn while a film plays
 const LIT = { literal: true };
 const LITB = { literal: true, font: 'bold' };
 
@@ -212,6 +215,7 @@ mgu.run({
             const r = resume[keyOf(f)];
             const at = !fromStart && settings.get('resume') && r && !r.done && r.pos ? Math.max(0, r.pos - 3) : 0;
             page = 1;
+            wake();
             pausedBy = null;
             player.open(f.path, at, { subs: settings.get('subs') });
             setLabels();
@@ -282,6 +286,12 @@ mgu.run({
         /* ---------- pages, buttons ---------- */
         let page = 0, version = 0, gliding = false;
         function changed() { version++; }
+        // the player's controls lie over the picture: up for HIDE_MS from the last touch, press or turn while the film
+        // plays, until a tap on the picture while it doesn't. Without a picture under them they stay
+        let osd = true, osdAt = Date.now(), wasState = '';
+        function wake() { osdAt = Date.now(); if (!osd) { osd = true; changed(); } }
+        function tuck() { if (osd && pictureShows()) { osd = false; changed(); } }
+        const pictureShows = () => !!(player && player.info && player.video && ctx.video.ready() && !hidesPicture());
         const LABELS = [
             { BTN_OPEN: 'Open', BTN_UP: 'Previous', BTN_DOWN: 'Next', BTN_BACK: 'Folder up' },
             { BTN_OPEN: 'Play / Pause', BTN_UP: 'Back 30 s', BTN_DOWN: 'On 30 s', BTN_BACK: 'Next film' },
@@ -289,6 +299,7 @@ mgu.run({
         function setLabels() { Object.keys(LABELS[page]).forEach((k) => { try { ui.text(k, LABELS[page][k]); } catch (e) { /* none */ } }); }
         ['BTN_OPEN', 'BTN_UP', 'BTN_DOWN', 'BTN_BACK'].forEach((b) => ctx.hideButton(b));
         const moveCursor = (d) => { const n = rows().length; if (n) cursor = Math.max(0, Math.min(n - 1, cursor + d)); changed(); };
+        ['BTN_OPEN', 'BTN_UP', 'BTN_DOWN', 'BTN_BACK'].forEach((b) => ui.onClick(b, wake));
         ui.onClick('BTN_OPEN', () => { if (page === 0) act(rows()[cursor]); else if (player) toggle(); });
         ui.onClick('BTN_UP', () => { if (page === 0) moveCursor(-1); else if (player) player.skip(-30); });
         ui.onClick('BTN_DOWN', () => { if (page === 0) moveCursor(1); else if (player) player.skip(30); });
@@ -298,8 +309,16 @@ mgu.run({
             if (i === 0 && page === 0) up();
             else if (i === 0) refresh();
             page = i === 1 ? 1 : 0;
+            wake();
             setLabels();
             changed();
+        });
+        // the controller: with the controls away its first turn or press only brings them, and stands on play / pause
+        ctx.onController(() => {
+            if (page !== 1) return false;
+            const away = !osd;
+            wake();
+            return away ? 'k:play' : false;
         });
         ctx.onScroll((dy) => {
             if (page !== 0) return false;
@@ -352,7 +371,7 @@ mgu.run({
                 scanRoots();
                 if (!rootTimer) rootTimer = setInterval(scanRoots, 3000);
                 if (pausedBy === 'away' && player && player.state === 'paused') { pausedBy = null; }
-                changed(); setTimeout(changed, 600);
+                wake(); changed(); setTimeout(changed, 600);
             } else {
                 if (rootTimer) { clearInterval(rootTimer); rootTimer = null; }
                 if (player && player.state === 'playing' && settings.get('away') !== 'sound') { pausedBy = 'away'; player.pause(); }
@@ -366,20 +385,33 @@ mgu.run({
             changed();
         });
 
-        /* ---------- seek bar (touch) ---------- */
-        let bar = null, drag = null;         // bar: its rect on the page; drag: the place under the finger (s)
+        /* ---------- touch on the player's page ---------- */
+        let bar = null, drag = null;         // bar: the seek bar's rect on the page; drag: the place under the finger (s)
+        let area = null, sign = null;        // area: the picture free of controls; sign: the one in the middle (paused)
+        const inside = (r, x, y) => !!r && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
         const at = (x) => (bar && player && player.duration ? G.clamp((x - bar.x) / bar.w, 0, 1) * player.duration : 0);
         ctx.onTouch((phase, x, y) => {
             if (phase === 1) {
-                if (page !== 1 || !bar || !player || !player.duration || x < bar.x - 20 || x > bar.x + bar.w + 20 || y < bar.y - 26 || y > bar.y + bar.h + 26) return false;
+                if (page !== 1 || !area || y < area.y) return false;
+                if (!osd) {
+                    if (inside(sign, x, y)) return false;
+                    // the controls are away: this touch brings them and does nothing else
+                    wake();
+                    return true;
+                }
+                wake();
+                if (!bar || !player || !player.duration || x < bar.x - 20 || x > bar.x + bar.w + 20 || y < bar.y - 26 || y > bar.y + bar.h + 22) return false;
                 drag = at(x); changed(); return true;
             }
             if (drag === null) return false;
             drag = at(x);
             if (phase === 3) { const t = drag; drag = null; player.seek(t); }
+            wake();
             changed();
             return true;
         });
+        // a tap on the picture beside them: away with them
+        ctx.onTap((x, y) => { if (page === 1 && inside(area, x, y)) tuck(); });
 
         /* ---------- drawing ---------- */
         let own = false;
@@ -468,26 +500,32 @@ mgu.run({
             }
         }
 
+        /**
+         * The whole screen under the header, in drawing px: more than the 1600 x 520 the other pages keep to (the
+         * renderer's surface reaches further). Without the renderer, or in the standard layout, the page under its tabs.
+         */
+        function stage(cv) {
+            const room = cv.extra, pl = cv.place;        // (extra read: the display places the page at its oyTop then)
+            if (!pl || !pl.full || !(pl.scale > 0)) return { x: 0, y: 38, w: W, h: H - 38 };
+            const k = pl.scale, oy = pl.oyTop == null ? pl.oy : room ? pl.oyTop : pl.oyMid;
+            const right = (pl.w - pl.ox) / k, y = (ctx.display.headH() - oy) / k;
+            return { x: W - right, y, w: 2 * right - W, h: (pl.h - ctx.display.barH() - oy) / k - y };
+        }
+
+        /** The film as large as the screen under the header allows, the controls (while up) over its bottom. */
         function drawPlayer(cv, t) {
-            const bottom = G.pageBottom(cv);
+            const st = stage(cv), end = st.y + st.h;
             const pl = player, v = pl && pl.video;
-            const A = v ? v.dw / v.dh : 16 / 9;
-            // the picture as tall as the page, beside the controls (at least 470 wide)
-            const vh0 = bottom - 44;
-            let vw = Math.min(1060, vh0 * A);
-            const px = 24 + vw + 24, pw = 1576 - px;
-            const vh = Math.min(vh0, vw / A), vx = 24, vy = 44 + (vh0 - vh) / 2;
-            const canVideo = ctx.video.ready();
-            const moving = hidesPicture();
             const state = pl ? pl.state : 'idle';
-            // the picture
-            cv.roundRect(vx, 44, vw, vh0, 8, '#000000');
-            const hasFrame = pl && pl.info && v && state !== 'probing';
-            if (hasFrame && canVideo && !moving) cv.video(VID, vx, vy, vw, vh, 8);
-            const cx = vx + vw / 2, cy = 44 + vh0 / 2;
-            const centre = (a, b, col) => {
-                cv.text(a, cx, cy + (b ? -6 : 10), 28, col || t.text, { align: 'center', font: 'bold' });
-                if (b) cv.text(fit(cv, b, 20, vw - 60, LIT), cx, cy + 30, 20, t.dim, { literal: true, align: 'center' });
+            const ready = !!(pl && pl.info);
+            const canVideo = ctx.video.ready(), moving = hidesPicture();
+            const A = v ? v.dw / v.dh : 16 / 9;
+            const vw = Math.min(st.w, st.h * A), vh = vw / A, cx = st.x + st.w / 2, cy = st.y + st.h / 2;
+            const shows = ready && v && canVideo && !moving && state !== 'probing';
+            if (shows) cv.video(VID, cx - vw / 2, cy - vh / 2, vw, vh, 0);
+            const centre = (a, b) => {
+                cv.text(a, cx, cy + (b ? -6 : 10), 28, t.text, { align: 'center', font: 'bold' });
+                if (b) cv.text(fit(cv, b, 20, st.w - 120, LIT), cx, cy + 30, 20, t.dim, { literal: true, align: 'center' });
             };
             if (!binsDone) centre('Getting FFmpeg ready...');
             else if (!pl) centre('Films cannot be played', framesErr ? 'The frame file: ' + framesErr : 'FFmpeg (bin/ffmpeg) is missing or does not run here');
@@ -497,115 +535,126 @@ mgu.run({
             else if (moving) centre(settings.get('driving') === 'sound' ? 'Sound only while driving' : 'Paused while driving', 'The picture shows when the car stands');
             else if (!canVideo) centre('No picture here', 'Films need the GPU renderer (Settings: Renderer, GPU)');
             else if (!v) { icon(cv, 'film', cx, cy - 20, 30, withAlpha(t.text, 0.4)); cv.text('Sound only', cx, cy + 40, 22, t.dim, { align: 'center' }); }
-            // subtitles over the picture's bottom
-            const sub = pl && pl.info && !moving ? pl.subtitle() : null;
+
+            const controls = osd && !!(pl && pl.file);
+            // what is wrong, if anything: a line over the controls
+            const note = ready ? (lost && state === 'paused' ? 'The car plays another source: Play takes the speakers back' : '') || (soundWords(pl.soundNote) || (state === 'playing' && pl.late > 0.5 ? 'The decoder cannot keep up: a smaller picture size or frame rate helps (Settings)' : '')) : '';
+            const notes = controls && note ? wrap(cv, note, 18, st.w - 56, LIT, 2) : [];
+            const top = controls ? end - (own ? 148 : 110) - notes.length * 24 : end;
+            area = { x: st.x, y: st.y, w: st.w, h: top - st.y };
+            bar = null; sign = null;
+
+            // subtitles at the picture's bottom, over the controls while they are up
+            const sub = ready && !moving ? pl.subtitle() : null;
             if (sub && sub.length) {
-                const size = G.clamp(vh * 0.062, 18, 34);
+                const size = G.clamp(vh * 0.062, 18, 34), room = Math.max(vw, Math.min(st.w, 1000)) - 40;
+                const low = Math.min(cy + vh / 2 - 16, top - 14);
                 sub.forEach((line, i) => {
-                    const s = fit(cv, line, size, vw - 40, LIT);
-                    const ly = vy + vh - 16 - (sub.length - 1 - i) * size * 1.3;
+                    const s = fit(cv, line, size, room, LIT);
+                    const ly = low - (sub.length - 1 - i) * size * 1.3;
                     const lw = cv.textWidth(s, size, LIT);
                     cv.roundRect(cx - lw / 2 - 10, ly - size * 0.95, lw + 20, size * 1.25, 4, '#000000a6');
                     cv.text(s, cx, ly, size, '#ffffff', { literal: true, align: 'center' });
                 });
             }
-            // paused / ended: the sign in the middle; the picture tapped plays or pauses
-            if (pl && pl.info && (state === 'paused' || state === 'ended') && !moving && canVideo) {
-                cv.circle(cx, cy, 44, '#00000099');
-                icon(cv, state === 'ended' ? 'replay' : 'play', cx + (state === 'ended' ? 0 : 4), cy, 20, '#ffffff');
-            }
-            if (own && pl && pl.info) cv.target(vx, 44, vw, vh0, toggle, 'picture', 8);
 
-            // the controls
-            const p = G.panel(cv, t, px, 44, pw, 468, '');
-            const ix = px + 18, iw = pw - 36;
-            const name = now ? now.file.name.replace(/\.[^.]+$/, '') : 'Nothing playing';
-            const nameLines = wrap(cv, name, 26, iw, LITB, 2);
-            nameLines.forEach((l, i) => cv.text(l, ix, 86 + i * 32, 26, t.text, LITB));
-            let y = 86 + nameLines.length * 32 - 6;
-            if (pl && pl.info) {
+            if (controls) {
+                cv.gradientRect(st.x, top - 44, st.w, end - top + 44, [[0, '#00000000'], [0.3, '#000000c8'], [1, '#000000f0']]);
+                const x0 = st.x + 28, x1 = st.x + st.w - 28;
+                notes.forEach((l, i) => cv.text(l, x0, top + 20 + i * 24, 18, t.warn, LIT));
+                // the film's name; its size, codec and sound
+                const name = now ? now.file.name.replace(/\.[^.]+$/, '') : '';
                 const parts = [];
-                if (v) parts.push(v.w + 'x' + v.h + ' ' + v.codec.toUpperCase() + (v.interlaced ? ' interlaced' : ''), (Math.round(v.fps * 100) / 100) + ' fps');
-                parts.push(pl.audioName());
-                cv.text(fit(cv, parts.join('  ·  '), 18, iw, LIT), ix, y + 4, 18, t.dim, LIT);
-            }
-            y += 54;
-            // time
-            const d = pl && pl.info ? pl.duration : 0;
-            const pos = drag !== null ? drag : pl && pl.info ? pl.clock() : 0;
-            const tw = cv.text(clock(pos), ix, y, 40, drag !== null ? t.sel || t.accent : t.text, { literal: true, font: 'num' });
-            if (d) cv.text(' / ' + clock(d), ix + tw, y, 24, t.dim, LIT);
-            if (d && pl.state === 'playing' && pl.late > 0.5) cv.text('slow', ix + iw, y, 20, t.warn, { align: 'right' });
-            // seek bar
-            y += 20;
-            bar = { x: ix, y, w: iw, h: 10 };
-            cv.roundRect(ix, y, iw, 10, 5, withAlpha('#ffffff', 0.14));
-            if (d) {
-                const f = G.clamp(pos / d, 0, 1);
-                cv.roundRect(ix, y, Math.max(10, iw * f), 10, 5, t.sel || t.accent);
-                cv.circle(ix + iw * f, y + 5, drag !== null ? 13 : 9, '#ffffff');
-            }
-            // play / pause and around it
-            y += 32;
-            const bh = Math.min(64, Math.max(52, (p.y + p.h - y - 150) / 1.2));
-            const playing = state === 'playing';
-            const keys = [
-                { k: 'prev', run: () => { if (pl && pl.clock() > 5 && pl.info) pl.seek(0); else step(-1); }, w: 1 },
-                { k: 'back', run: () => pl && pl.skip(-30), w: 1 },
-                { k: playing ? 'pause' : state === 'ended' ? 'replay' : 'play', run: toggle, w: 1.5, primary: true },
-                { k: 'fwd', run: () => pl && pl.skip(30), w: 1 },
-                { k: 'next', run: () => step(1), w: 1 },
-            ];
-            const gap = 10, unit = (iw - gap * (keys.length - 1)) / keys.reduce((a, b) => a + b.w, 0);
-            let kx = ix;
-            const ready = pl && pl.info;
-            keys.forEach((b) => {
-                const w = unit * b.w;
-                if (G.button(cv, t, kx, y, w, bh, ' ', ready ? b.run : null, { key: 'k:' + b.k.replace('pause', 'play'), primary: b.primary, busy: !ready })) {
-                    icon(cv, b.k, kx + w / 2, y + bh / 2, bh * 0.2, ready ? t.text : withAlpha(t.dim, 0.6));
-                    if (b.k === 'back' || b.k === 'fwd') cv.text('30', kx + w / 2 + (b.k === 'back' ? 1 : -1) * 0, y + bh - 6, 13, ready ? t.dim : withAlpha(t.dim, 0.5), { align: 'center' });
+                if (ready && v) parts.push(v.w + 'x' + v.h + ' ' + v.codec.toUpperCase() + (v.interlaced ? ' interlaced' : ''), (Math.round(v.fps * 100) / 100) + ' fps');
+                if (ready) parts.push(pl.audioName());
+                const heads = (y, w) => {
+                    cv.text(fit(cv, name, 24, w, LITB), x0, y, 24, t.text, LITB);
+                    cv.text(fit(cv, parts.join('  ·  '), 17, w, LIT), x0, y + 26, 17, t.dim, LIT);
+                };
+                // the time, the seek bar, the film's length
+                const d = ready ? pl.duration : 0, by = own ? end - 117 : end - 26;
+                const pos = drag !== null ? drag : ready ? pl.clock() : 0;
+                const NUM = { literal: true, font: 'num' };
+                const tw = Math.max(cv.textWidth(clock(pos), 28, NUM), cv.textWidth(clock(d), 28, NUM));
+                cv.text(clock(pos), x0, by + 10, 28, drag !== null ? t.sel || t.accent : t.text, NUM);
+                if (d) {
+                    cv.text(clock(d), x1, by + 10, 28, t.dim, { literal: true, font: 'num', align: 'right' });
+                    bar = { x: x0 + tw + 24, y: by - 5, w: x1 - x0 - 2 * tw - 48, h: 10 };
+                    const f = G.clamp(pos / d, 0, 1);
+                    cv.roundRect(bar.x, bar.y, bar.w, 10, 5, withAlpha('#ffffff', 0.24));
+                    cv.roundRect(bar.x, bar.y, Math.max(10, bar.w * f), 10, 5, t.sel || t.accent);
+                    cv.circle(bar.x + bar.w * f, by, drag !== null ? 13 : 9, '#ffffff');
                 }
-                kx += w + gap;
-            });
-            y += bh + 14;
-            // sound track, subtitles
-            const half = (iw - gap) / 2;
-            if (own) {
-                const au = pl && pl.info ? pl.info.audio.length : 0;
-                G.button(cv, t, ix, y, half, 46, fit(cv, 'Sound: ' + (pl && pl.info ? pl.audioName() : '-'), 18, half - 24, LIT), au > 1 ? () => pl.nextAudio() : null, { key: 'audio', busy: au < 2 });
-                const st = pl && pl.info ? (pl.sidecars || []).length + pl.info.subs.filter((s) => s.text).length : 0;
-                G.button(cv, t, ix + half + gap, y, half, 46, fit(cv, 'Subtitles: ' + (pl && pl.info ? pl.subsName() : '-'), 18, half - 24, LIT), st ? () => pl.nextSubs() : null, { key: 'subs', busy: !st });
-                y += 46 + 12;
-                // volume
-                const vol = Math.round(Number(settings.get('volume')) || 0);
-                const setVol = (dv) => () => { settings.set('volume', G.clamp(vol + dv, 0, 200)); changed(); };
-                G.button(cv, t, ix, y, 64, 46, '-', setVol(-10), { key: 'vol-' });
-                G.button(cv, t, ix + iw - 64, y, 64, 46, '+', setVol(10), { key: 'vol+' });
-                const vx0 = ix + 80, vw0 = iw - 160;
-                cv.roundRect(vx0, y + 20, vw0, 6, 3, withAlpha('#ffffff', 0.14));
-                cv.roundRect(vx0, y + 20, vw0 * vol / 200, 6, 3, vol > 100 ? t.warn : t.sel || t.accent);
-                cv.fillRect(vx0 + vw0 / 2 - 1, y + 14, 2, 18, withAlpha('#ffffff', 0.4));
-                cv.text('Volume ' + vol + ' %', vx0 + vw0 / 2, y + 44, 15, t.dim, { align: 'center' });
-                y += 46 + 10;
+                if (!own) heads(end - 84, st.w - 56);            // (the HMI's buttons under the screen are the keys)
+                else {
+                    // play / pause and around it, in the middle
+                    const bh = 64, y = end - 20 - bh, gap = 10, unit = 80, wide = 126;
+                    const keys = [
+                        { k: 'prev', run: () => { if (pl.clock() > 5) pl.seek(0); else step(-1); } },
+                        { k: 'back', run: () => pl.skip(-30) },
+                        { k: state === 'playing' ? 'pause' : state === 'ended' ? 'replay' : 'play', run: toggle, w: wide, primary: true },
+                        { k: 'fwd', run: () => pl.skip(30) },
+                        { k: 'next', run: () => step(1) },
+                    ];
+                    const half = (4 * unit + wide + 4 * gap) / 2;
+                    let kx = cx - half;
+                    keys.forEach((b) => {
+                        const w = b.w || unit;
+                        G.button(cv, t, kx, y, w, bh, ' ', ready ? b.run : null, { key: 'k:' + b.k.replace(/pause|replay/, 'play'), primary: b.primary, busy: !ready });
+                        icon(cv, b.k, kx + w / 2, y + bh / 2, bh * 0.2, ready ? t.text : withAlpha(t.dim, 0.6));
+                        if (b.k === 'back' || b.k === 'fwd') cv.text('30', kx + w / 2, y + bh - 6, 13, ready ? t.dim : withAlpha(t.dim, 0.5), { align: 'center' });
+                        kx += w + gap;
+                    });
+                    heads(y + 28, cx - half - 28 - x0);
+                    // right of it, from the edge: the volume, then the subtitles and the sound track where there is a choice
+                    const vol = Math.round(Number(settings.get('volume')) || 0);
+                    const setVol = (dv) => () => { settings.set('volume', G.clamp(vol + dv, 0, 200)); changed(); };
+                    const two = (x, w, a, b, col) => {
+                        cv.text(a, x + w / 2, y + 25, 14, t.dim, { align: 'center' });
+                        cv.text(fit(cv, b, 19, w - 16, LIT), x + w / 2, y + 49, 19, col || t.text, { literal: true, align: 'center' });
+                    };
+                    const side = [];
+                    if (ready && pl.info.audio.length > 1) side.push({ key: 'audio', a: 'Sound', b: pl.audioName(), run: () => pl.nextAudio() });
+                    if (ready && (pl.sidecars || []).length + pl.info.subs.filter((s) => s.text).length) side.push({ key: 'subs', a: 'Subtitles', b: pl.subsName(), run: () => pl.nextSubs() });
+                    const VOL = 58 + 74 + 58, sw = Math.min(170, (x1 - VOL - (cx + half + 28)) / 2 - gap);
+                    let sx = x1 - VOL - side.length * (sw + gap);
+                    side.forEach((b) => {
+                        G.button(cv, t, sx, y, sw, bh, ' ', b.run, { key: b.key });
+                        two(sx, sw, b.a, b.b);
+                        sx += sw + gap;
+                    });
+                    G.button(cv, t, sx, y, 58, bh, '-', setVol(-10), { key: 'vol-' });
+                    two(sx + 58, 74, 'Volume', vol + ' %', vol > 100 ? t.warn : t.text);
+                    G.button(cv, t, sx + 58 + 74, y, 58, bh, '+', setVol(10), { key: 'vol+' });
+                }
             }
-            // what is wrong, if anything
-            const note = pl && pl.info ? (lost && pl.state === 'paused' ? 'The car plays another source: Play takes the speakers back' : '') || (soundWords(pl.soundNote) || (pl.state === 'playing' && pl.late > 0.5 ? 'The decoder cannot keep up: a smaller picture size or frame rate helps (Settings)' : '')) : '';
-            if (note) {
-                const lines = wrap(cv, note, 18, iw, LIT, 2);
-                const ny = Math.max(y + 22, p.y + p.h - 18 - (lines.length - 1) * 23);
-                lines.forEach((l, i) => cv.text(l, ix, ny + i * 23, 18, t.warn, LIT));
+
+            // paused / ended: the sign in the middle of the picture (over the controls), tapped to go on
+            if (shows && (state === 'paused' || state === 'ended')) {
+                const sy = area.y + area.h / 2;
+                cv.circle(cx, sy, 44, '#00000099');
+                icon(cv, state === 'ended' ? 'replay' : 'play', cx + (state === 'ended' ? 0 : 4), sy, 20, '#ffffff');
+                if (own) {
+                    sign = { x: cx - 50, y: sy - 50, w: 100, h: 100 };
+                    cv.target(sign.x, sign.y, sign.w, sign.h, toggle, 'sign', 50);
+                }
             }
         }
 
         let drawnV = -1, drawnKey = '';
         async function render(force) {
             const pl = player;
-            // what moves by itself: the time, the subtitles, the decoder's state
-            const key = page === 1 && pl ? [pl.state, Math.floor(pl.clock()), JSON.stringify(pl.subtitle()), drag, pl.late > 0.5, driving()].join('|') : '';
+            if (page === 1 && pl) {
+                if (pl.state !== wasState) { wasState = pl.state; wake(); }
+                if (!osd && !pictureShows()) osd = true;
+                if (osd && pl.state === 'playing' && drag === null && Date.now() - osdAt >= HIDE_MS) tuck();
+            }
+            // what moves by itself: the time (on the controls), the subtitles, the decoder's state
+            const key = page === 1 && pl ? [pl.state, osd, osd && Math.floor(pl.clock()), JSON.stringify(pl.subtitle()), drag, pl.late > 0.5, driving()].join('|') : '';
             if (!force && drawnV === version && drawnKey === key && !gliding) return;
             drawnV = version; drawnKey = key; gliding = false;
             const t = ctx.theme();
-            const cv = ctx.canvas(W, H).clear(t.bg);
+            const cv = ctx.canvas(W, H).clear(page === 1 ? '#000000' : t.bg);
             own = !!cv.own;
             if (page === 0) drawFiles(cv, t); else drawPlayer(cv, t);
             const playing = pl && pl.state === 'playing';

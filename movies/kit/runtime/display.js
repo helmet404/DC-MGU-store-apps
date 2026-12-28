@@ -419,6 +419,14 @@ class Display {
             if (tilt === 'W') this._sheetResult(() => this.sheet.back());
             return;
         }
+        // the app first (ctx.onController): true takes it; a string takes it too and puts the controller on that target
+        // (the first state there is only starts the knob's count: turn 0 to the app, which knows it was touched)
+        if (this.onController && (d || press || tilt || !L)) {
+            let took = false;
+            try { took = this.onController({ turn: d, press, tilt }); } catch (e) { this.log.error('controller', e); }
+            if (typeof took === 'string') this._focus({ k: 'tgt:' + took });
+            if (took) { this._repaint(); return; }
+        }
         // pushed up / down / left / right: the nearest place that way; left with nothing there goes back (leaves the app)
         if (tilt) {
             const to = this._toward(tilt, here);

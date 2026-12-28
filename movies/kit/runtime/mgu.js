@@ -806,6 +806,13 @@ async function runInner(impl) {
          */
         onTouch(fn) { display.onTouch = fn; },
         /**
+         * onController(fn): fn({ turn, press, tilt }) for each turn (steps), press or push ('N', 'E', 'S', 'W') of the
+         * iDrive controller on the page, where the kit runs the screen, before the kit acts on it (not over a sheet).
+         * The controller's first message only starts the knob's count: it comes with turn 0.
+         * Returns true to take it (the kit does nothing), or a page target's key to take it and put the controller there.
+         */
+        onController(fn) { display.onController = fn; },
+        /**
          * settingsRow({ label, value, open }): a row of the app's own at the very bottom of Settings, where the kit
          * draws them (the GPU renderer); value: text or () => text; open(): a sheet (sheet.js) shown in the settings'
          * place, its Back ('close') back to them. The HMI's own settings screen has no such row.
