@@ -353,4 +353,4 @@ void main() {
 `;
 }
 
-module.exports = { plate: plate(), rev: rev(), gauges: gauges(), bottom: bottom(), polyFn };
+module.exports = { plate: plate(), rev: rev(), gauges: gauges(), bottom: bottom(), COMMON, f, v2 };      // the last three: dc_layout_shaders.js

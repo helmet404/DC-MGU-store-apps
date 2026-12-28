@@ -1,8 +1,8 @@
 {
   "id": "dc",
   "title": "DC cluster themes",
-  "description": "An instrument cluster theme, set up for a 330e (G20) plug-in hybrid: a straight blue rev bar along the top (eDRIVE under it while the engine is off), the Waze map on the left with now playing and its album cover, the speed limit sign (UK, European, US or Canadian) and the drive mode, the cruise control or speed limiter, the speed and a big gear on the right beside gauges the BC button cycles (boost and oil temperature, water temperature and oil pressure, boost, torque and power), and a bottom row with range, fuel, a car whose tyres turn green or red with their pressure, the battery's charge and electric range, coolant and outside temperature. It can be switched off for BMW's own cluster.",
-  "version": "1.3.2",
+  "description": "An instrument cluster theme, set up for a 330e (G20) plug-in hybrid: a straight blue rev bar along the top (eDRIVE under it while the engine is off), the Waze map on the left with now playing and its album cover, the speed limit sign (UK, European, US or Canadian) and the drive mode, the cruise control or speed limiter, the speed and a big gear on the right beside gauges the BC button cycles (boost and oil temperature, water temperature and oil pressure, boost, torque and power), and a bottom row with range, fuel, a car whose tyres turn green or red with their pressure, the battery's charge and electric range, coolant and outside temperature. Four more layouts show the same readings in another look: Live Cockpit, Round dials, G80 inspired and M Sport. It can be switched off for BMW's own cluster.",
+  "version": "1.4.0",
   "vendor": "custom",
   "loggingId": "OAC3",
   "autostart": true,
@@ -124,6 +124,34 @@
       "label": "Custom cluster theme (off: BMW's own cluster)",
       "type": "bool",
       "default": true
+    },
+    {
+      "key": "layout",
+      "label": "Cluster layout",
+      "type": "choice",
+      "default": "dc",
+      "options": [
+        [
+          "dc",
+          "DC"
+        ],
+        [
+          "cockpit",
+          "Live Cockpit"
+        ],
+        [
+          "dials",
+          "Round dials"
+        ],
+        [
+          "g80",
+          "G80 inspired"
+        ],
+        [
+          "msport",
+          "M Sport"
+        ]
+      ]
     },
     {
       "key": "mapInTheme",

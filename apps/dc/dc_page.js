@@ -20,6 +20,12 @@ class DcPage {
         this.ctx.loop('MAIN', 1, () => this.render());
     }
 
+    /** The layout's name as the settings list shows it. */
+    layoutName(id) {
+        const s = (this.ctx.spec.settings || []).find((x) => x.key === 'layout'), o = s && s.options.find((x) => x[0] === id);
+        return o ? o[1] : id;
+    }
+
     async render() {
         const t = this.ctx.theme(), cv = this.ctx.canvas(W, H).clear(t.bg);
         const c = this.cluster, st = c.status(), s = c.data.snapshot();
@@ -29,7 +35,7 @@ class DcPage {
         cv.fillRect(60, 54, 120, 6, '#1ab4f8');
         cv.fillRect(180, 54, 40, 6, '#fd2228');
         txt('DC cluster themes', 60, 120, 54, t.text);
-        txt('Instrument cluster theme', 60, 160, 26, t.dim);
+        txt('Cluster layout: ' + this.layoutName(st.layout) + ' (All settings to change it)', 60, 160, 26, t.dim);
 
         const rows = [
             ['Cluster', st.cluster],

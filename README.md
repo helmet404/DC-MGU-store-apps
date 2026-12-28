@@ -14,6 +14,8 @@ An instrument cluster theme for BMW iDrive 7, set up for a **330e (G20) plug-in 
 - the cruise control or speed limiter, your speed and a big gear on the right, beside gauges the BC button cycles: boost and oil temperature, then coolant and oil pressure, then boost, torque and power;
 - a bottom row with range and fuel %, a fuel bar, a car whose tyres turn green or red against the car's target pressure, the battery's charge and electric range (learnt from your own driving), coolant and outside temperature.
 
+**Cluster layout** in the settings shows the same readings in four more looks: [Live Cockpit, Round dials, G80 inspired and M Sport](#cluster-layouts).
+
 **Custom cluster theme** in the settings (or **BMW cluster / DC** on DC's page) switches it off for BMW's own cluster. During a warning, such as a speed camera alert, the car shows its own cluster screens; no app can draw over those, and DC comes back when the warning goes.
 
 ![DC cluster themes with the map, on the bench](docs/images/cluster-dc.png)
@@ -21,6 +23,34 @@ An instrument cluster theme for BMW iDrive 7, set up for a **330e (G20) plug-in 
 *The theme as it draws on the bench, with demo readings. The map is a drawn example: on the car it is Waze's, or BMW's own.*
 
 The full description of what each part shows, and where it gets it from, is in [apps/dc/README.md](apps/dc/README.md).
+
+## Cluster layouts
+
+**Cluster layout** in the settings changes the look and nothing else: every layout shows the same readings, settings, warnings, map and now playing.
+
+| Layout | Look |
+|---|---|
+| **DC** (default) | The rev bar along the top, the map on the left, the speed and a big gear on the right. |
+| **Live Cockpit** | Two open neon outlines: the speed scale on the left, the rev scale on the right, the map between them. |
+| **Round dials** | Two round dials with needles and the numbers inside, and small round gauges beside them. |
+| **G80 inspired** | Two angular scales with a thick lit band, the speed and the revs as big numbers, the gear in blue under the speed. |
+| **M Sport** | Two dark plates, each with a segmented bar on top. |
+
+![Live Cockpit on the bench](docs/images/cluster-cockpit.png)
+
+*Live Cockpit*
+
+![Round dials on the bench](docs/images/cluster-dials.png)
+
+*Round dials*
+
+![G80 inspired on the bench](docs/images/cluster-g80.png)
+
+*G80 inspired*
+
+![M Sport on the bench](docs/images/cluster-msport.png)
+
+*M Sport*
 
 ## What you need
 
@@ -65,7 +95,13 @@ Add your repository as a source (`helmet404/DC-MGU-store-apps`, on its branch **
 
 ### 6. Check the settings
 
-The defaults are set for a tuned 330e: mph, °C and psi, UK speed limit signs, gauge bars for a tuned car (**Gauge bars** has a standard 330e too), red zone from 6,500 rpm, 40 L tank, the Waze map on, plug-in hybrid features on, and tyres red under the car's own target pressure. Change them under **All settings** on DC's page. Every setting and button is listed in [apps/dc/README.md](apps/dc/README.md#settings).
+The defaults are set for a tuned 330e: DC's own layout, mph, °C and psi, UK speed limit signs, gauge bars for a tuned car (**Gauge bars** has a standard 330e too), red zone from 6,500 rpm, 40 L tank, the Waze map on, plug-in hybrid features on, and tyres red under the car's own target pressure. Change them under **All settings** on DC's page. Every setting and button is listed in [apps/dc/README.md](apps/dc/README.md#settings).
+
+What's new in 1.4, four more layouts:
+
+- **Cluster layout**: Live Cockpit, Round dials, G80 inspired and M Sport beside DC's own, which stays the default. A change shows at once, without a restart.
+- Their speed scales run to 160 mph or 260 km/h and their rev scales to 8,000 rpm, with the red zone and the shift flash from the same settings as DC's rev bar. The number is always the car's true reading; only the needle or band glides.
+- DC's own layout looks the same, except that a few old pixels no longer stay behind at the right edge of the gauge values and of eDRIVE.
 
 What's new in 1.3.2, the theme sooner after switch-on:
 
@@ -173,7 +209,7 @@ shared/           code the build copies into the app (cluster-render client, Waz
 kit/              the MGU App Kit: runtime/ ships inside the app, tools/build.py builds it (MIT, kit/LICENSE)
 tools/            bake_fonts.py (fonts from tools/fonts-src), shader_budget.js
 bench/            the Mac test bench
-docs/images/      the screenshot
+docs/images/      the screenshots
 movies/           the Movies app with its own kit, sound service and FFmpeg build script; update.sh copies it here
 mgu-repo.json     tells the Store what is here and how to build it
 ```

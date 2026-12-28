@@ -10,9 +10,43 @@ One instrument cluster theme for BMW iDrive 7, drawn over the whole 1920x720 clu
 
 *With **Show Waze map on the left** off: what is playing takes the map's place.*
 
+## Cluster layouts
+
+**Cluster layout** in the settings changes the look and nothing else: every layout shows the same readings, settings, warnings, map and now playing.
+
+| Layout | Look |
+|---|---|
+| **DC** (default) | The rev bar along the top, the map on the left, the speed and a big gear on the right. |
+| **Live Cockpit** | Two open neon outlines: the speed scale on the left, the rev scale on the right, the map between them. |
+| **Round dials** | Two round dials with needles and the numbers inside, and small round gauges beside them. |
+| **G80 inspired** | Two angular scales with a thick lit band, the speed and the revs as big numbers, the gear in blue under the speed. |
+| **M Sport** | Two dark plates, each with a segmented bar on top. |
+
+![Live Cockpit on the bench](../../docs/images/cluster-cockpit.png)
+
+*Live Cockpit*
+
+![Round dials on the bench](../../docs/images/cluster-dials.png)
+
+*Round dials*
+
+![G80 inspired on the bench](../../docs/images/cluster-g80.png)
+
+*G80 inspired*
+
+![M Sport on the bench](../../docs/images/cluster-msport.png)
+
+*M Sport*
+
+In the four other layouts the speed's instrument is on the left and the revs' on the right, the same shape mirrored, and both stay clear of the KOMBI's warning-light box at the top right. The speed scale runs to 160 mph or 260 km/h, the rev scale to 8,000 rpm. The red zone and the shift flash follow the same settings as DC's rev bar. The number is always the car's true reading; only the needle or band glides to it.
+
+## DC's own layout
+
 A straight blue rev bar along the top that lights up to your revs, the Waze map on the left (BMW's own map when Waze isn't connected) with the drive mode and now playing over it, the cruise control or speed limiter, your speed and a big gear on the right beside gauges the BC button cycles (boost and oil temperature, water temperature and oil pressure, boost, torque and power), and a bottom row with range and fuel %, a fuel bar, a car whose tyres turn green or red with their pressure, the battery, coolant and outside temperature. **Custom cluster theme** (or the **BMW cluster / DC** button) switches it off for BMW's own cluster.
 
 ## What it shows
+
+The places are those of DC's own layout; the other layouts show the same readings in their own places.
 
 | Where | What | Source |
 |---|---|---|
@@ -62,7 +96,8 @@ DC's page shows whether the theme is drawing on the cluster, the map's state, li
 | Setting | Options (default first) | What it does |
 |---|---|---|
 | Custom cluster theme | **On**, Off | Off: DC draws nothing and BMW's own cluster shows. Waze, if running, goes back to BMW's cluster too. |
-| Show Waze map on the left | **On**, Off | Hosts Waze's map in the theme's left window. Off: now playing shows large in its place. |
+| Cluster layout | **DC**, Live Cockpit, Round dials, G80 inspired, M Sport | The look of the theme ([pictures](#cluster-layouts)). The readings and the other settings stay the same. |
+| Show Waze map on the left | **On**, Off | Hosts Waze's map in the theme's map window (on the left in DC's layout, in the middle in the others). Off: now playing shows large in its place. |
 | BMW's own map when Waze isn't connected | **On**, Off | While Waze isn't connected, BMW's own map shows through the map window (when the car puts it in the cluster). |
 | Plug-in hybrid (330e) | **On**, Off | The battery's charge and electric range in the bottom row, eDRIVE under the rev bar, and the electric motor in the torque and power gauges. Off for a car that isn't a plug-in hybrid. |
 | Speedometer (and distances) | **Miles per hour (mph, miles)**, Kilometres per hour (km/h, km) | The speed, the ranges and the cruise control's set speed. The speed limit sign keeps the unit the car sends. |
@@ -87,8 +122,10 @@ DC's page shows whether the theme is drawing on the cluster, the map's state, li
 | File | Job |
 |---|---|
 | `main.js` | Starts the theme with the car (`autostart`) and opens the center screen. |
-| `dc_geometry.js` | Every coordinate of the theme. The shaders and text layout both read it. |
-| `dc_shaders.js` | Four GLSL effect layers generated from the geometry: `plate` (the backdrop), `rev`, `gauges`, `bottom`. |
+| `dc_geometry.js` | Every coordinate of DC's own layout. The shaders and text layout both read it. |
+| `dc_layouts.js` | The same table for the four other layouts, and the one the setting picks. |
+| `dc_shaders.js` | DC's four GLSL effect layers, generated from the geometry: `plate` (the backdrop), `rev`, `gauges`, `bottom`. |
+| `dc_layout_shaders.js` | The other layouts' four: `plate`, `spd`, `rev` (the lit scales), `bottom`. |
 | `dc_text.js` | Text and icons rasterised into RGBA buffers from the baked fonts in `assets/fonts/`. |
 | `dc_data.js` | All readings in SI units, with demo values while no car answers. |
 | `dc_sign.js` | The speed limit: decodes TrafficSignRecognition and paints the UK, European, US or Canadian sign. |
@@ -99,7 +136,7 @@ DC's page shows whether the theme is drawing on the cluster, the map's state, li
 | `dc_cluster.js` | The eight cluster-render layers, per-slot text updates (only changed rectangles are sent), the map host, the BC view, the switch-off guard. |
 | `dc_page.js` | The center screen: status, a strip of live readings, Next gauges, All settings. |
 
-Budget: 8 layers on one connection (cluster-render's per-connection limit), about 7.9 MB of the service's 16 MiB pixel memory, and shaders between 825 and 4,511 tokens (`tools/shader_budget.js`: no limit reached).
+Budget: 8 layers on one connection (cluster-render's per-connection limit), at most 7.9 MiB of the service's 16 MiB pixel memory (DC 7.9, Round dials 7.6, Live Cockpit and G80 inspired 6.3, M Sport 5.9), and shaders between 545 and 4,525 tokens (`tools/shader_budget.js`: no limit reached).
 
 It uses these shared files and nothing else from `shared/`: `cluster_render_client.js`, `waze.js`, `bc_button.js`, and `vehicle_state.js`. The speed limit sign is its own `dc_sign.js`.
 

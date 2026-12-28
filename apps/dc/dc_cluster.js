@@ -11,6 +11,11 @@
  *   image   left     now playing (while the map is off) and the drive mode badge's flag and name
  *   image   bottom   range, E / F, coolant and outside temperature, their icons
  *
+ * That is DC's own layout. The setting "Cluster layout" picks one of four more (dc_layouts.js), which show the same readings
+ * with the speed's instrument on the left, the revs' on the right and the map between them: their layers are plate, spd
+ * (the lit speed scale), rev (the lit rev scale) and bottom, then the text of the left, right, mid and bottom. Everything
+ * below draws from the picked layout's table (this.G), so a reading is worked out once for all five.
+ *
  * Text is drawn per slot: each readout owns a rectangle of its layer, is drawn again only when its text changes, and only
  * that rectangle is sent (ClusterRender.pixels with a dirty rect). The image layers together take about 6.7 MB of the
  * service's 16 MiB of pixel memory, which every app on the car shares.
@@ -49,8 +54,8 @@ const os = require('os');
 const { ClusterRender, DEFAULT_PATH } = require('./cluster_render_client');
 const Waze = require('./waze');
 const DcData = require('./dc_data');
-const G = require('./dc_geometry');
-const SH = require('./dc_shaders');
+const { layout, SPEED_SCALE, REV_SCALE } = require('./dc_layouts');
+const { shaders } = require('./dc_layout_shaders');
 const T = require('./dc_text');
 const { paintSign } = require('./dc_sign');
 const { paintArt, artKey } = require('./dc_art');
@@ -64,6 +69,7 @@ const FLASH_MS = 120;                 // the shift flash's on / off time
 const REHOST_MS = [3000, 10000, 30000, 60000];   // Waze's map beside our window this long: host it again (1st, 2nd .. try)
 const REHOST_GAP_MS = 1500;           // between letting go and hosting again, so Waze sees both
 const REFUSED_MS = [2000, 3000, 5000, 5000, 10000, 10000, 20000, 30000, 60000, 300000];   // cluster-render refused a layer (its pixel memory full): asked again after
+const LEAN = 6;                       // px an italic's last letter leans out over its own width, on the right of a slot
 const SPEED_STICK = 0.65;             // the shown speed moves on once the real one is this far from it, so it doesn't flicker at x.5
 
 const WHITE = [246, 248, 252, 255];
@@ -71,7 +77,6 @@ const SOFT = [200, 225, 250, 255];
 const TYRE_SLACK = 0.1;      // bar under the car's target before a tyre turns red
 const TYRE_FALLBACK = 2.0;   // bar: the red line until the car has sent its targets
 const BLUE = [110, 195, 255, 255];
-const LABEL_BLUE = [60, 170, 255, 255];
 const RED = [255, 60, 70, 255];
 const GREY = [150, 165, 185, 255];
 const EV_GREEN = [90, 235, 170, 255];
@@ -81,9 +86,11 @@ const CRUISE_NAME = { cruise: 'CRUISE', acc: 'ACC', limiter: 'LIMITER' };
 /** The speed limit sign's fonts (assets/fonts, baked by tools/bake_fonts.py dc). */
 const SIGN_FONTS = { num: 'dc_sign_num', word: 'dc_sign_word', round: 'dc_sign_round', num3: 'dc_sign_num3' };
 
-/** Every font the theme draws with: read before anything goes on the cluster. */
-const FONTS = ['dc_speed', 'dc_unit', 'dc_gear', 'dc_scale', 'dc_big', 'dc_small', 'dc_val', 'dc_lab', 'dc_mode', 'dc_np_title', 'dc_np_small', 'dc_np_mini']
-    .concat(Object.keys(SIGN_FONTS).map((k) => SIGN_FONTS[k]));
+/** Every font a layout draws with: read before anything goes on the cluster. */
+function fontsOf(G) {
+    const vals = (o) => Object.keys(o).map((k) => o[k]);
+    return vals(G.FONT).concat(G.GAUGES.style === 'pod' ? 'ly_tiny' : [], ['dc_np_title', 'dc_np_small', 'dc_np_mini'], vals(SIGN_FONTS)).filter((f, i, all) => all.indexOf(f) === i);
+}
 
 /** The client, with the one answer it leaves out: this app is kept off the cluster until the next ignition cycle. */
 class Service extends ClusterRender {
@@ -107,7 +114,9 @@ class DcCluster {
         this.settings = ctx.settings;
         this.cfg = (ctx.spec && ctx.spec.config) || {};
         this.view = 0;
-        this.layers = null;            // { plate, rev, gauges, bottom, top, right, left, bot } refs while built
+        this.G = layout(this.settings.get('layout'));      // the cluster layout: every place, font and colour (dc_layouts.js)
+        this.dial = { spd: 0, rev: 0 };                    // where the other layouts' scales or needles stand, 0..1 (_tach)
+        this.layers = null;            // the layers' refs by name while built: the layout's EFFECTS, and 't_' + its TEXT boxes
         this.surfaces = {};            // name -> { s: Surface, box, ref }
         this.slots = {};               // slot key -> last drawn text (a string), so only changes are drawn
         this.uni = {};                 // uniform key -> last sent value string
@@ -168,7 +177,7 @@ class DcCluster {
         this.tickTimer = setInterval(() => this.guard('tick', () => this._tick()), TICK_MS);
         this.statusTimer = setInterval(() => this.guard('status', () => this._wants()), STATUS_MS);
         this._mapState();
-        setImmediate(() => { try { FONTS.forEach((f) => T.font(f)); } catch (e) { /* _build says so */ } });   // read by the time they are needed
+        setImmediate(() => { try { fontsOf(this.G).forEach((f) => T.font(f)); } catch (e) { /* _build says so */ } });   // read by the time they are needed
     }
 
     stop() {
@@ -271,7 +280,8 @@ class DcCluster {
         if (this.data.vstate.hold()) { this.log.info('vehicle state ' + this.data.vstate.text() + ': waiting to draw'); return; }
         if (this.layers) return;
         // the backdrop hides BMW's speedometer: nothing goes up unless its text can be drawn
-        try { FONTS.forEach((f) => T.font(f)); } catch (e) {
+        const G = this.G;
+        try { fontsOf(G).forEach((f) => T.font(f)); } catch (e) {
             if (!this.trouble) this.log.error('not drawing: ' + e.message + '. Install the app again');
             this.trouble = 'Not drawing: the app\'s fonts can\'t be read. Install it again';
             return;
@@ -280,23 +290,23 @@ class DcCluster {
         this.layers = {}; this.surfaces = {}; this.slots = {}; this.uni = {}; this.refused = {}; this.retryAt = 0;
         try {
             // effects first, then text, so the text sits on top
-            ['plate', 'rev', 'gauges', 'bottom'].concat(Object.keys(G.TEXT).map((n) => 't_' + n)).forEach((n) => this._layer(n));
+            G.EFFECTS.map((e) => e[0]).concat(Object.keys(G.TEXT).map((n) => 't_' + n)).forEach((n) => this._layer(n));
             this._drawStatic();
             this._mapState();
             this._tick();
             this._tach();
         } catch (e) { this._drop(); throw e; }                      // half a theme would cover BMW's cluster
         this._wants();
-        this.log.info('DC drawn: ' + Object.keys(this.layers).length + ' layers');
+        this.log.info('DC drawn: ' + Object.keys(this.layers).length + ' layers, layout ' + G.id);
     }
 
     /** Makes one layer: an effect of the theme, or 't_' and a text layer's name. Everything in it is then drawn afresh. */
     _layer(name) {
-        const cr = this.cr;
+        const cr = this.cr, G = this.G;
         if (name.slice(0, 2) !== 't_') {
-            const E = { plate: [{ x: 0, y: 0, w: G.W, h: G.H }, 0], rev: [G.REV.layer, 1], gauges: [G.GAUGES.layer, 1], bottom: [G.BOTTOM.layer, 1] }[name], box = E[0];
+            const E = G.EFFECTS.find((e) => e[0] === name), box = E[1];
             Object.keys(this.uni).forEach((k) => { if (k.indexOf(name + '.') === 0) delete this.uni[k]; });
-            const ref = cr.effect({ target: 'panel', klass: 'content', z: E[1], x: box.x, y: box.y, w: box.w, h: box.h, fs: SH[name] });
+            const ref = cr.effect({ target: 'panel', klass: 'content', z: E[2], x: box.x, y: box.y, w: box.w, h: box.h, fs: shaders(G)[name] });
             if (!ref) { this.log.warn(name + ': layer refused'); return; }
             this.layers[name] = ref;
             cr.uniform(ref, 'u_size', [box.w, box.h]);
@@ -333,7 +343,7 @@ class DcCluster {
         if (name.slice(0, 2) === 't_') delete this.surfaces[name.slice(2)];
         const wait = REFUSED_MS[Math.min(this.refusals, REFUSED_MS.length - 1)];
         if (!this.retryAt) { this.retryAt = mono() + wait; this.refusals++; }
-        if (name === 't_right' || name === 'plate') {
+        if (name === 't_' + this.G.AT.speed || name === 'plate') {
             this.log.warn('no layer for the ' + (name === 'plate' ? 'backdrop' : 'speed') + ': BMW\'s own cluster shows, asked again in ' + wait / 1000 + ' s');
             this._drop();
             this.trouble = 'Waiting: cluster-render has no room for the theme (other apps on the cluster use it)';
@@ -343,7 +353,7 @@ class DcCluster {
     /** A layer shows: once the backdrop and the speed both do, how long that took since the car was switched on (or DC started). */
     _shown() {
         const up = (n) => this.layers && this.layerStates[this.layers[n]] === 'shown';
-        if (!this.onSince || !up('plate') || !up('t_right')) return;
+        if (!this.onSince || !up('plate') || !up('t_' + this.G.AT.speed)) return;
         const s = ((mono() - this.onSince.t) / 1000).toFixed(1);
         this.startText = 'on the cluster ' + s + ' s after ' + this.onSince.what;
         this.log.info('the theme is ' + this.startText + ', ' + upText());
@@ -405,24 +415,25 @@ class DcCluster {
         return true;
     }
 
-    /** What never changes while built: the rev bar's numbers and its unit line. */
+    /** The setting's redline, in thousands. */
+    _red() { return (Number(this.settings.get('redline')) || 7000) / 1000; }
+    _speedUnit() { return this._us('speed') ? 'mph' : 'km/h'; }
+
+    /** What changes only with a setting: the scales' numbers, the captions, the bottom row's icons. */
     _drawStatic() {
         this.artKey = null;
-        const R = G.REV, top = this.surfaces.top;
-        if (top) {
-            const ch = T.cell('dc_scale').h;
-            for (let k = 0; k <= R.max; k++) {
-                const cx = R.xAt(k, R.top) - 8;
-                this._slot('top', 'n' + k, [cx - 30, 56, 60, ch], 'x', (s, x, y, w) => s.text(String(k), x, y, { font: 'dc_scale', color: WHITE, align: 'center', w }));
-            }
-        }
-        const M = G.MODE, B = G.BOTTOM;
-        this._slot('bottom', 'fuelIcon', [B.fuelIcon.x - 4, B.fuelIcon.y, B.fuelIcon.w + 8, B.fuelIcon.h], 'x', (s, x, y) => T.fuelPump(s, x + 4, y, B.fuelIcon.w, B.fuelIcon.h, WHITE));
-        this._slot('bottom', 'coolIcon', [B.coolIcon.x, B.coolIcon.y - 2, B.coolIcon.w, B.coolIcon.h + 4], 'x', (s, x, y) => T.coolant(s, x, y + 2, B.coolIcon.w, B.coolIcon.h, WHITE));
+        const G = this.G, B = G.BOTTOM, F = G.FONT, ch = T.cell(F.scale).h;
+        G.labels(this._speedUnit(), this._red()).forEach((n) => {
+            const colour = n.colour || WHITE, nw = n.w || T.measure(n.text, F.scale) + 2;
+            this._slot(n.at, n.key, [n.x - nw / 2, n.centre ? n.y - ch / 2 : n.y, nw, ch], n.text + '|' + colour, (s, x, y, w) => s.text(n.text, x, y, { font: F.scale, color: colour, align: 'center', w }));
+        });
+        (G.CAPTIONS || []).forEach((c) => this._slot(c.at, 'caption', [c.x - 80, c.y, 160, T.cell(F.lab).h], 'x', (s, x, y, w) => s.text(c.text, x, y, { font: F.lab, color: SOFT, align: 'center', w, spacing: 2 })));
+        this._slot('bottom', 'fuelIcon', [B.fuelIcon.x - 4, B.fuelIcon.y, B.fuelIcon.w + 6, B.fuelIcon.h], 'x', (s, x, y) => T.fuelPump(s, x + 4, y, B.fuelIcon.w, B.fuelIcon.h, WHITE));
+        this._slot('bottom', 'coolIcon', [B.coolIcon.x - 2, B.coolIcon.y - 2, B.coolIcon.w + 4, B.coolIcon.h + 4], 'x', (s, x, y) => T.coolant(s, x + 2, y + 2, B.coolIcon.w, B.coolIcon.h, WHITE));
         this._slot('bottom', 'sep', [B.sep1 - 2, 664, 4, 42], 'x', (s, x, y) => s.rect(x + 1, y, 2, 42, GREY));
         this._slot('bottom', 'sep2', [B.sep2 - 2, 664, 4, 42], 'x', (s, x, y) => s.rect(x + 1, y, 2, 42, GREY));
-        this._slot('bottom', 'E', [B.fuelE, 664, 26, 36], 'x', (s, x, y) => s.text('E', x, y, { font: 'dc_small', color: SOFT }));
-        this._slot('bottom', 'F', [B.fuelF, 664, 26, 36], 'x', (s, x, y) => s.text('F', x, y, { font: 'dc_small', color: SOFT }));
+        this._slot('bottom', 'E', [B.fuelE, 664, 26, 36], 'x', (s, x, y) => s.text('E', x, y, { font: F.small, color: SOFT }));
+        this._slot('bottom', 'F', [B.fuelF, 664, 26, 36], 'x', (s, x, y) => s.text('F', x, y, { font: F.small, color: SOFT }));
     }
 
     /** A number in one font and its unit in a smaller one, sharing a baseline; right-aligned to x + w when align 'right'. */
@@ -445,16 +456,31 @@ class DcCluster {
 
     /* ---------------------------------------------------------------- the updates */
 
-    /** Every 33 ms: the rev bar. */
+    /** Every 33 ms: the rev bar, or the other layouts' two scales. */
     _tach() {
         if (!this.layers) return;
-        const s = this.data.snapshot();
-        const red = (Number(this.settings.get('redline')) || 7000) / 1000;
+        const s = this.data.snapshot(), red = this._red();
         const shift = red - (Number(this.settings.get('shiftBefore')) || 0) / 1000;
         const k = isNum(s.rpm) ? Math.round(s.rpm / 10) / 100 : 0;
         const flash = k >= shift && k > 0.5 && Math.floor(Date.now() / FLASH_MS) % 2 === 0 ? 1 : 0;
-        this._uniform('rev', 'u_rev', [k, red, 0, flash]);
-        this._uniform('plate', 'u_cfg', [red, this.threeRows ? 1 : 0, 0, 0]);
+        if (this.G.id === 'dc') {
+            this._uniform('rev', 'u_rev', [k, red, 0, flash]);
+            this._uniform('plate', 'u_cfg', [red, this.threeRows ? 1 : 0, 0, 0]);
+            return;
+        }
+        // both glide to a new reading over a tenth of a second or so (the car sends the speed only every 100 ms or more);
+        // the number beside them is the reading itself
+        const S = SPEED_SCALE[this._speedUnit()], zone = red < REV_SCALE[0] ? red / REV_SCALE[0] : 2;
+        this._uniform('spd', 'u_v', [this._glide('spd', isNum(s.speed) ? this._speed(s.speed) / S[0] : 0, 0.35), 2, 0, 0]);
+        this._uniform('rev', 'u_v', [this._glide('rev', k / REV_SCALE[0], 0.55), zone, 0, flash]);
+        this._uniform('plate', 'u_cfg', [zone, this.threeRows ? 1 : 0, S[1] / S[0], S[2]]);
+    }
+
+    /** One step of a scale's reading towards `to` (0..1), `by` of the way. */
+    _glide(name, to, by) {
+        const t = Math.max(0, Math.min(1, to)), d = t - this.dial[name];
+        this.dial[name] = Math.abs(d) < 0.001 ? t : this.dial[name] + d * by;
+        return Math.round(this.dial[name] * 2000) / 2000;
     }
 
     /**
@@ -473,27 +499,26 @@ class DcCluster {
         this.data.vstate.running(this.data.ranAt());
         if (this.retryAt) this._askAgain();
         if (!this.layers) return;
-        const s = this.data.snapshot(), B = G.BOTTOM, SP = G.SPEED, GR = G.GEAR, K = G.GAUGES;
+        const G = this.G, F = G.FONT, AT = G.AT, s = this.data.snapshot(), B = G.BOTTOM, SP = G.SPEED, GR = G.GEAR, K = G.GAUGES;
 
-        // under the rev bar's right end: its unit, eDRIVE while a plug-in hybrid's engine is off, or that there is no reading
-        const R = G.REV, rl = s.eDrive ? 'eDRIVE' : isNum(s.rpm) ? 'RPM x 1000' : 'RPM --';
-        this._slot('top', 'rpm', [R.xAt(R.max + R.over, R.bot) - 150, 128, 150, 26], rl,
-            (sf, x, y, w) => sf.text(rl, x, y, { font: 'dc_lab', color: s.eDrive ? EV_GREEN : SOFT, align: 'right', w }));
+        this._rpmText(s);
 
         // the speed limit sign
         const LM = G.LIMIT, lim = s.limit;
-        this._slot('left', 'limit', [LM.x, LM.y, LM.w, LM.h], lim ? lim.shown + lim.unit + (lim.end ? 'end' : '') + this.settings.get('signStyle') : '', (sf, x, y, w, h) => {
+        this._slot(AT.mid, 'limit', [LM.x, LM.y, LM.w, LM.h], lim ? lim.shown + lim.unit + (lim.end ? 'end' : '') + this.settings.get('signStyle') : '', (sf, x, y, w, h) => {
             if (lim) sf.blit(paintSign(w, h, lim, SIGN_FONTS, this.settings.get('signStyle')), x, y, w, h);
         });
 
-        // speed, its unit right of it on the same baseline, the pair centred on SP.cx (under the KOMBI's warning-light box)
+        // speed, the pair centred on SP.cx: its unit right of it on the same baseline, or under it (SP.under)
         const sp = this._shownSpeed(s.speed);
-        const unit = this._us('speed') ? 'mph' : 'km/h';
-        this._slot('right', 'speed', [SP.cx - 238, SP.y, 476, SP.h], sp + unit, (sf, x, y, w) => {
-            const ws = T.measure(sp, 'dc_speed'), wu = T.measure(unit, 'dc_unit'), x0 = x + Math.round((w - ws - SP.gap - wu) / 2);
-            sf.text(sp, x0, y, { font: 'dc_speed', color: WHITE });
-            sf.text(unit, x0 + ws + SP.gap, y + T.cell('dc_speed').base - T.cell('dc_unit').base, { font: 'dc_unit', color: SOFT });
+        const unit = this._speedUnit();
+        this._slot(AT.speed, 'speed', [SP.cx - SP.w / 2, SP.y, SP.w, SP.h], sp + unit, (sf, x, y, w) => {
+            if (SP.under) { sf.text(sp, x, y, { font: F.speed, color: WHITE, align: 'center', w }); return; }
+            const ws = T.measure(sp, F.speed), wu = T.measure(unit, F.unit), x0 = x + Math.round((w - ws - SP.gap - wu) / 2);
+            sf.text(sp, x0, y, { font: F.speed, color: WHITE });
+            sf.text(unit, x0 + ws + SP.gap, y + T.cell(F.speed).base - T.cell(F.unit).base, { font: F.unit, color: SOFT });
         });
+        if (SP.under) this._slot(AT.speed, 'speedUnit', [SP.cx - 50, SP.under, 100, T.cell(F.unit).h], unit, (sf, x, y, w) => sf.text(unit, x, y, { font: F.unit, color: SOFT, align: 'center', w }));
 
         // the cruise control or the speed limiter: its kind and set speed, coloured as BMW's (green engaged, grey standby)
         const cr = s.cruise, CR = G.CRUISE;
@@ -501,77 +526,66 @@ class DcCluster {
         const cu = s.carSpeedUnit, k = !cu || cu === unit ? 1 : unit === 'mph' ? 0.621371 : 1.609344;
         const set = cr && cr.set !== null ? Math.round(cr.set * k) : null;
         const crKey = cr ? [cr.kind, cr.look, set, cr.bars, unit].join('|') : '';
-        this._slot('right', 'cruise', [CR.x, CR.y, CR.w, CR.h], crKey, (sf, x, y, w, h) => {
+        this._slot(AT.cruise, 'cruise', [CR.x, CR.y, CR.w, CR.h], crKey, (sf, x, y, w, h) => {
             if (!cr) return;
+            if (CR.style === 'stack') { this._cruiseStack(sf, x, y, w, cr, set, unit); return; }
             const col = CRUISE_LOOK[cr.look] || GREY, ix = x + 6, iy = y + 22;
             T.cruiseIcon(sf, ix, iy, 56, 56, cr.kind === 'limiter', col);
             const tx = ix + 74;
-            sf.text(CRUISE_NAME[cr.kind] || 'CRUISE', tx, y + 10, { font: 'dc_lab', color: col });
+            sf.text(CRUISE_NAME[cr.kind] || 'CRUISE', tx, y + 10, { font: F.lab, color: col });
             const num = set === null ? '--' : String(set);
-            this._numUnit(sf, tx, y + 42, w - (tx - x), num, set === null ? '' : unit, 'dc_big', 'dc_small', cr.look === 'standby' ? SOFT : WHITE, 'left', 6);
+            this._numUnit(sf, tx, y + 42, w - (tx - x), num, set === null ? '' : unit, F.big, F.small, cr.look === 'standby' ? SOFT : WHITE, 'left', 6);
             // ACC's following distance: its bars, under the name
-            for (let i = 0; i < cr.bars; i++) sf.rect(tx + T.measure('ACC', 'dc_lab') + 12 + i * 12, y + 14 + (3 - i) * 3, 8, 12 + i * 3, col);
+            for (let i = 0; i < cr.bars; i++) sf.rect(tx + T.measure('ACC', F.lab) + 12 + i * 12, y + 14 + (3 - i) * 3, 8, 12 + i * 3, col);
         });
 
-        // the big gear, centred in its leaning box
-        const gear = s.gear || '-';
-        const gy = GR.y0 + Math.round((GR.y1 - GR.y0 - T.cell('dc_gear').h) / 2);
-        const gcx = G.lean((GR.l + GR.r) / 2, GR.y0, (GR.y0 + GR.y1) / 2);
-        this._slot('right', 'gear', [gcx - 75, gy, 150, T.cell('dc_gear').h], gear, (sf, x, y, w) => sf.text(gear, x, y, { font: 'dc_gear', color: WHITE, align: 'center', w }));
+        // the gear, centred in its box
+        const gear = s.gear || '-', gh = T.cell(F.gear).h;
+        this._slot(AT.gear, 'gear', [GR.cx - GR.w / 2, GR.cy - Math.floor(gh / 2), GR.w, gh], gear, (sf, x, y, w) => sf.text(gear, x, y, { font: F.gear, color: G.COL.gear, align: 'center', w }));
 
         // the gauge rows: two, or three thinner ones (the power view)
         const view = VIEWS[this.view], three = !!view.three, geo = three ? K.rows3 : K.rows;
         // hot oil shows in every view: over its warning it takes the first row of a view without it
         const hot = view.rows.indexOf('oil') < 0 && this._row('oil', s).warn;
         const rows = view.rows.map((id, i) => this._row(hot && i === 0 ? 'oil' : id, s));
-        // one slot per row place (label left, value right), so rows never clear each other's pixels; the slots of the
-        // other layout are cleared when the layout changes
-        const layout = three ? 3 : 2;
-        if (this.rowLayout !== layout) {
+        // one slot per row place, so rows never clear each other's pixels; the slots of the other count are cleared when it changes
+        const count = three ? 3 : 2, at = (g) => g.at || AT.rows;
+        if (this.rowLayout !== count) {
             const old = this.rowLayout === 3 ? K.rows3 : K.rows;
-            if (this.rowLayout) old.forEach((g, i) => this._slot('right', 'row' + this.rowLayout + '_' + i, this._rowRect(g), '', () => {}));
-            this.rowLayout = layout;
+            if (this.rowLayout) old.forEach((g, i) => this._slot(at(g), 'row' + this.rowLayout + '_' + i, this._rowRect(g), '', () => {}));
+            this.rowLayout = count;
         }
+        const paint = { lean: this._rowLean, bar: this._rowBar, pod: this._rowPod }[K.style];
         rows.forEach((r, i) => {
-            const g = geo[i];
-            const content = r.label + '|' + r.value + '|' + r.unit + '|' + r.warn;
-            this._slot('right', 'row' + layout + '_' + i, this._rowRect(g), content, (sf, x, y, w) => {
-                sf.text(r.label, x, y + 7, { font: 'dc_lab', color: LABEL_BLUE });
-                if (three) {
-                    // the unit in the label's size, so its descender stays clear of the thin bar under it
-                    const uf = r.unit && r.unit.indexOf('°') >= 0 ? 'dc_small' : 'dc_lab';        // the label font has no degree sign
-                    const wu = r.unit ? T.measure(r.unit, uf) : 0, wn = T.measure(r.value, 'dc_val');
-                    const x0 = x + w - wu - (r.unit ? 6 : 0) - wn, col = r.warn ? RED : WHITE;
-                    sf.text(r.value, x0, y, { font: 'dc_val', color: col });
-                    if (r.unit) sf.text(r.unit, x0 + wn + 6, y + T.cell('dc_val').base - T.cell(uf).base, { font: uf, color: SOFT });
-                } else this._numUnit(sf, x, y, w, r.value, r.unit, 'dc_val', 'dc_val', r.warn ? RED : WHITE, 'right');
-            });
+            const g = geo[i], rect = this._rowRect(g);
+            // the bar's length where it is drawn here (DC's own is the layer "gauges"), so it is sent when a px of it changes
+            const len = K.style === 'lean' ? '' : '|' + (r.frac < 0 ? -1 : Math.round(r.frac * (K.style === 'pod' ? 120 : K.r - K.l)));
+            this._slot(at(g), 'row' + count + '_' + i, rect, r.label + '|' + r.value + '|' + r.unit + '|' + r.warn + len, (sf, x, y, w) => paint.call(this, sf, x, y, w, r, g, three));
         });
         const fr = (i) => (rows[i] ? q(rows[i].frac) : -1), wr = (i) => (rows[i] && rows[i].warn ? 1 : 0);
         this._uniform('gauges', 'u_val', [fr(0), fr(1), fr(2), 0]);
         this._uniform('gauges', 'u_warn', [wr(0), wr(1), wr(2), three ? 1 : 0]);
         this.threeRows = three;
 
-        // now playing first: while nothing plays, the badge goes where its card was
-        const low = !s.media;
-        if (!low) this._slot('left', 'modeLow', this._modeRect(G.MODE.low), '', () => {});
-        if (this._nowPlaying(s) && low) this.slots['left:modeLow'] = null;
+        // now playing first: while its card's place is free, the badge goes there
+        const low = this._badgeLow(s.media), mid = AT.mid;
+        this._slot(mid, low ? 'mode' : 'modeLow', this._modeRect(low ? 0 : G.MODE.low), '', () => {});
+        if (this._nowPlaying(s) && low) this.slots[mid + ':modeLow'] = null;
 
         // the drive mode in the badge: its first word big, the qualifier (INDIVIDUAL, ECO PRO, CONTROL) smaller beside it;
         // the chequered flag gives up its room when the pair needs it
         {
             const mode = s.mode || '--';
             const M = G.MODE, cut = mode.indexOf(' ');
-            const name = cut < 0 ? mode : mode.slice(0, cut), sub = cut < 0 ? "" : mode.slice(cut + 1);
-            const GAP = 12, wide = T.measure(name, 'dc_mode') + (sub ? GAP + T.measure(sub, 'dc_lab') : 0) > M.text.w;
+            const name = cut < 0 ? mode : mode.slice(0, cut), sub = cut < 0 ? '' : mode.slice(cut + 1);
+            const GAP = 12, wide = T.measure(name, F.mode) + (sub ? GAP + T.measure(sub, F.lab) : 0) > M.text.w;
             const fx = M.flag.x - 4, bx = wide ? fx : M.text.x, bw = M.text.x + M.text.w - bx;
-            if (low) this._slot('left', 'mode', this._modeRect(0), '', () => {});
-            this._slot('left', low ? 'modeLow' : 'mode', this._modeRect(low ? M.low : 0), mode, (sf, x, y) => {
+            this._slot(mid, low ? 'modeLow' : 'mode', this._modeRect(low ? M.low : 0), mode, (sf, x, y) => {
                 if (!wide) T.flag(sf, x + 4, y + 4, M.flag.w, M.flag.h, WHITE);
                 const tx = x + (bx - fx), ty = y + (M.text.y - (M.flag.y - 4));
-                const nf = s.mode ? 'dc_mode' : 'dc_val';               // the badge's font has no dash
-                const w1 = sf.text(name, tx, ty + T.cell('dc_mode').base - T.cell(nf).base, { font: nf, color: WHITE });
-                if (sub) sf.text(T.fit(sub, 'dc_lab', bw - w1 - GAP), tx + w1 + GAP, ty + T.cell('dc_mode').base - T.cell('dc_lab').base, { font: 'dc_lab', color: SOFT });
+                const nf = s.mode ? F.mode : F.val;                     // the badge's font has no dash
+                const w1 = sf.text(name, tx, ty + T.cell(F.mode).base - T.cell(nf).base, { font: nf, color: WHITE });
+                if (sub) sf.text(T.fit(sub, F.lab, bw - w1 - GAP), tx + w1 + GAP, ty + T.cell(F.mode).base - T.cell(F.lab).base, { font: F.lab, color: SOFT });
             });
         }
 
@@ -581,20 +595,20 @@ class DcCluster {
         const rng = isNum(s.rangeKm) ? String(Math.round(this._dist(s.rangeKm))) : '--';
         const ru = this._us('speed') ? 'mi' : 'km';
         this._slot('bottom', 'range', [B.range.x, 662, B.range.w + 50, 44], rng + ru, (sf, x, y) => {
-            this._numUnit(sf, x, y + 4, B.range.w, rng, '', 'dc_big', 'dc_small', WHITE, 'right');
-            sf.text(ru, x + B.range.w + 8, y + 4 + T.cell('dc_big').base - T.cell('dc_small').base, { font: 'dc_small', color: SOFT });
+            this._numUnit(sf, x, y + 4, B.range.w, rng, '', F.big, F.small, WHITE, 'right');
+            sf.text(ru, x + B.range.w + 8, y + 4 + T.cell(F.big).base - T.cell(F.small).base, { font: F.small, color: SOFT });
         });
         const tu = this._tempUnit();
         // the fuel's % beside the range (amber under 10 %)
         const fp = isNum(s.fuel) ? Math.round(s.fuel * 100) : null, fs = fp === null ? '--' : String(fp);
-        this._slot('bottom', 'fuelPct', [B.fuelPct.x, 662, B.fuelPct.w, 44], fs, (sf, x, y) => this._numUnit(sf, x, y + 4, B.fuelPct.w, fs, '%', 'dc_big', 'dc_small', fp !== null && fp < 10 ? AMBER : WHITE, 'left', 3));
+        this._slot('bottom', 'fuelPct', [B.fuelPct.x, 662, B.fuelPct.w, 44], fs, (sf, x, y) => this._numUnit(sf, x, y + 4, B.fuelPct.w, fs, '%', F.big, F.small, fp !== null && fp < 10 ? AMBER : WHITE, 'left', 3));
         const cool = isNum(s.coolant) ? String(Math.round(this._temp(s.coolant))) : '--';
         const coolWarn = isNum(s.coolant) && Number(this.settings.get('warnCoolant')) > 0 && s.coolant >= Number(this.settings.get('warnCoolant'));
-        this._slot('bottom', 'cool', [B.cool.x, 662, B.cool.w + 52, 44], cool + tu + coolWarn, (sf, x, y) => this._numUnit(sf, x, y + 4, B.cool.w + 52, cool, tu, 'dc_big', 'dc_small', coolWarn ? RED : WHITE, 'left'));
+        this._slot('bottom', 'cool', [B.cool.x, 662, B.cool.w + 52, 44], cool + tu + coolWarn, (sf, x, y) => this._numUnit(sf, x, y + 4, B.cool.w + 52, cool, tu, F.big, F.small, coolWarn ? RED : WHITE, 'left'));
         // the sign of the number shown (-5 °C is 23 °F); three digits need the plus sign's room
         const out = isNum(s.ambient) ? Math.round(this._temp(s.ambient)) : null;
         const amb = out === null ? '--' : (out < 0 ? '-' : out < 100 ? '+' : '') + Math.abs(out);
-        this._slot('bottom', 'amb', [B.amb.x, 662, B.amb.w + 40, 44], amb + tu, (sf, x, y) => this._numUnit(sf, x, y + 4, B.amb.w + 40, amb, tu, 'dc_big', 'dc_small', WHITE, 'left'));
+        this._slot('bottom', 'amb', [B.amb.x, 662, B.amb.w + 40, 44], amb + tu, (sf, x, y) => this._numUnit(sf, x, y + 4, B.amb.w + 40, amb, tu, F.big, F.small, WHITE, 'left'));
 
         // a plug-in hybrid's battery: charge and electric range (amber under 15 %)
         const BT = B.batt, phev = this.data.phev() || s.demo;
@@ -606,11 +620,11 @@ class DcCluster {
             const low = soc !== null && soc < 15, col = low ? AMBER : EV_GREEN;
             T.battery(sf, x, y + (BT.iconY - 662), BT.iconW, BT.iconH, soc === null ? -1 : soc / 100, WHITE, col);
             const tx = x + (BT.text - BT.x), st = soc === null ? '--' : String(soc);
-            const wn = T.measure(st, 'dc_big') + 3 + T.measure('%', 'dc_small');
-            this._numUnit(sf, tx, y + 4, wn, st, '%', 'dc_big', 'dc_small', low ? AMBER : WHITE, 'left', 3);
+            const wn = T.measure(st, F.big) + 3 + T.measure('%', F.small);
+            this._numUnit(sf, tx, y + 4, wn, st, '%', F.big, F.small, low ? AMBER : WHITE, 'left', 3);
             // the electric range after it, when it fits before BMW's strip (100 % with a two-digit range does)
-            const we = T.measure(er, 'dc_big') + 3 + T.measure(eu, 'dc_small');
-            if (wn + 8 + we <= BT.w) this._numUnit(sf, tx + wn + 8, y + 4, we, er, eu, 'dc_big', 'dc_small', WHITE, 'left', 3);
+            const we = T.measure(er, F.big) + 3 + T.measure(eu, F.small);
+            if (wn + 8 + we <= BT.w) this._numUnit(sf, tx + wn + 8, y + 4, we, er, eu, F.big, F.small, WHITE, 'left', 3);
         });
 
         // the fuel bar and the tyres: 0 no reading, 1 fine, 2 under the warning pressure
@@ -620,22 +634,100 @@ class DcCluster {
         this._uniform('bottom', 'u_ty', ty);
     }
 
-    /** A gauge row's text rect (panel px): from its leaning left edge to its right end. */
+    /** The revs in words: DC's line under the rev bar's end (its unit, "eDRIVE" while a plug-in hybrid's engine is off, or that
+     *  there is no reading), or the other layouts' number with that beside or under it. */
+    _rpmText(s) {
+        const G = this.G, R = G.RPM, F = G.FONT, none = !isNum(s.rpm), at = G.AT.rpm;
+        if (!R.number) {
+            const t = s.eDrive ? 'eDRIVE' : none ? 'RPM --' : R.label;
+            this._slot(at, 'rpm', [R.x, R.y, R.w + LEAN, R.h], t, (sf, x, y, w) => sf.text(t, x, y, { font: F.rpm, color: s.eDrive ? EV_GREEN : SOFT, align: R.align, w: w - LEAN }));
+            return;
+        }
+        const num = none ? '--' : (Math.max(0, s.rpm) / 1000).toFixed(1), word = s.eDrive ? 'eDRIVE' : R.unit, col = s.eDrive ? EV_GREEN : SOFT;
+        this._slot(at, 'rpm', [R.x, R.y, R.w, R.h], num + '|' + word, (sf, x, y, w) => {
+            if (R.under) {
+                sf.text(num, x, y, { font: F.rpmNum, color: WHITE, align: 'center', w });
+                sf.text(word, x, y + R.under, { font: F.rpm, color: col, align: 'center', w });
+                return;
+            }
+            const wu = T.measure(word, F.rpm), base = y + T.cell(F.rpmNum).base;
+            sf.text(word, x + w - wu, base - T.cell(F.rpm).base, { font: F.rpm, color: col });
+            if (!s.eDrive) sf.text(num, x + w - wu - 8 - T.measure(num, F.rpmNum), y, { font: F.rpmNum, color: WHITE });
+        });
+    }
+
+    /** The cruise control or limiter in a narrow box: its symbol, its name and its set speed under each other. */
+    _cruiseStack(sf, x, y, w, cr, set, unit) {
+        const F = this.G.FONT, col = CRUISE_LOOK[cr.look] || GREY, name = CRUISE_NAME[cr.kind] || 'CRUISE';
+        const bars = cr.bars > 0 ? 10 + cr.bars * 12 : 0, nx = x + Math.round((w - T.measure(name, F.lab) - bars) / 2);
+        T.cruiseIcon(sf, x + Math.round(w / 2) - 28, y + 6, 56, 56, cr.kind === 'limiter', col);
+        const nw = sf.text(name, nx, y + 70, { font: F.lab, color: col });
+        for (let i = 0; i < cr.bars; i++) sf.rect(nx + nw + 10 + i * 12, y + 74 + (3 - i) * 3, 8, 12 + i * 3, col);
+        this._numUnit(sf, x, y + 104, w, set === null ? '--' : String(set), set === null ? '' : unit, F.big, F.small, cr.look === 'standby' ? SOFT : WHITE, 'center', 6);
+    }
+
+    /** A gauge row's rect (panel px): DC's from its leaning left edge to its right end, a row with its bar, or a small dial. */
     _rowRect(g) {
+        const G = this.G, K = G.GAUGES;
+        if (K.style === 'pod') { const r = G.POD.r - 6; return [g.cx - r, g.cy - r, 2 * r, 2 * r]; }
+        if (K.style === 'bar') return [K.l, g.textY, K.r - K.l, g.barY + K.barH - g.textY];
         const lx = G.lean(g.l, g.barY1, g.textY + 30);
-        return [lx, g.textY, g.r - lx, g.textH];
+        return [lx, g.textY, g.r - lx + LEAN, g.textH];
+    }
+
+    /** A gauge row over DC's leaning bars: the label left, the value right. */
+    _rowLean(sf, x, y, w, r, g, three) {
+        const F = this.G.FONT;
+        w -= LEAN;
+        sf.text(r.label, x, y + 7, { font: F.lab, color: this.G.COL.label });
+        if (three) {
+            // the unit in the label's size, so its descender stays clear of the thin bar under it
+            const uf = r.unit && r.unit.indexOf('°') >= 0 ? F.small : F.lab;        // the label font has no degree sign
+            const wu = r.unit ? T.measure(r.unit, uf) : 0, wn = T.measure(r.value, F.val);
+            const x0 = x + w - wu - (r.unit ? 6 : 0) - wn, col = r.warn ? RED : WHITE;
+            sf.text(r.value, x0, y, { font: F.val, color: col });
+            if (r.unit) sf.text(r.unit, x0 + wn + 6, y + T.cell(F.val).base - T.cell(uf).base, { font: uf, color: SOFT });
+        } else this._numUnit(sf, x, y, w, r.value, r.unit, F.val, F.val, r.warn ? RED : WHITE, 'right');
+    }
+
+    /** A gauge row and the plain bar under it (Live Cockpit, G80 inspired, M Sport). */
+    _rowBar(sf, x, y, w, r, g) {
+        const G = this.G, F = G.FONT, by = y + g.barY - g.textY, h = G.GAUGES.barH, base = y + T.cell(F.val).base;
+        sf.text(r.label, x, base - T.cell(F.lab).base, { font: F.lab, color: G.COL.label });
+        this._numUnit(sf, x, y, w, r.value, r.unit, F.val, F.small, r.warn ? RED : WHITE, 'right', 6);
+        sf.rect(x, by, w, h, G.COL.track);
+        if (r.frac > 0) sf.rect(x, by, Math.max(2, Math.round(r.frac * w)), h, r.warn ? RED : G.COL.bar);
+    }
+
+    /** A small round gauge (Round dials): its arc, a mark at the reading, the value and what it is. The backdrop draws its face. */
+    _rowPod(sf, x, y, w, r) {
+        const G = this.G, cx = x + w / 2, cy = y + w / 2, R = G.POD.scale, sweep = G.DIAL.sweep;
+        const track = [58, 70, 86, 255], lit = r.warn ? RED : G.COL.bar;
+        podArc(w, R, sweep).forEach((p) => sf.put(x + p[0], y + p[1], r.frac > 0 && p[3] <= r.frac ? lit : track, p[2]));
+        if (r.frac >= 0) {
+            const a = (r.frac - 0.5) * sweep * Math.PI / 180, sx = Math.sin(a), sy = -Math.cos(a);
+            sf.line(cx + sx * (R - 11), cy + sy * (R - 11), cx + sx * (R + 3), cy + sy * (R + 3), 3.4, [255, 96, 40, 255]);
+        }
+        sf.text(r.value, x, Math.round(cy) - 30, { font: G.FONT.val, color: r.warn ? RED : WHITE, align: 'center', w });
+        sf.text(r.unit, x, Math.round(cy) + 8, { font: 'ly_tiny', color: SOFT, align: 'center', w });
+        // its first word: the unit over it tells the oil's temperature from its pressure
+        sf.text(r.label.split(' ')[0], x, Math.round(cy) + 40, { font: 'ly_tiny', color: G.COL.label, align: 'center', w });
     }
 
     /** The drive mode badge's flag and text (panel px), `down` px lower. */
     _modeRect(down) {
-        const M = G.MODE, x = M.flag.x - 4, y = M.flag.y - 4;
+        const M = this.G.MODE, x = M.flag.x - 4, y = M.flag.y - 4;
         return [x, y + down, M.text.x + M.text.w - x, M.text.y + M.text.h - y];
     }
+
+    /** Whether the drive mode badge sits in the now playing card's place: while nothing plays, and where the song shown large
+     *  leaves no room above that place. */
+    _badgeLow(media) { return !media || (!!this.G.MEDIA.stack && !this._mapShown()); }
 
     /** What decides the look of the song's album tile: the cover's file, 'wait' for one still to come, else the album's name. */
     _artKey(m) {
         const c = this.data.covers.key();
-        return c === 'wait' || (c && this.data.covers.tile(G.NP_CARD.art)) ? c : 'own ' + artKey(m);
+        return c === 'wait' || (c && this.data.covers.tile(this.G.NP_CARD.art)) ? c : 'own ' + artKey(m);
     }
 
     /** The album tile for the song now, w x w: its cover; a dark tile while that may still come; else the theme's own, made
@@ -655,58 +747,65 @@ class DcCluster {
      * Returns true when any of it was drawn or cleared.
      */
     _nowPlaying(s) {
-        const m = s.media, card = !!m && this._mapShown(), big = !!m && !this._mapShown(), art = m ? this._artKey(m) : '';
+        const G = this.G, mid = G.AT.mid, m = s.media, card = !!m && this._mapShown(), big = !!m && !this._mapShown(), art = m ? this._artKey(m) : '';
         let drew = false;
-        const slot = (key, rect, content, paint) => { const d = this._slot('left', key, rect, content, paint); drew = drew || d; return d; };
-        this._mapUniforms(card, !m);
+        const slot = (key, rect, content, paint) => { const d = this._slot(mid, key, rect, content, paint); drew = drew || d; return d; };
+        this._mapUniforms(card, this._badgeLow(m));
         const p = m && isNum(m.elapsed) && m.total > 0 ? Math.min(1, m.elapsed / m.total) : -1;
         const times = p < 0 ? '' : clock(m.elapsed) + ' / ' + clock(m.total);
         // the times' room at their widest (the total twice), so the bar's length holds still while the song plays
         const room = (font) => (p < 0 ? 0 : T.measure((clock(m.total) + ' / ' + clock(m.total)).replace(/\d/g, '0'), font));
+        const names = m ? songLines(m) : null;
 
         // the card over the map
-        const C = G.NP_CARD, ax = C.x + C.pad, ay = C.y + C.pad, tx = ax + C.art + 16, tw = C.x + C.w - 16 - tx;
-        const names = m ? songLines(m) : null;
-        const ct = card ? T.fit(names.title, 'dc_np_small', tw) : '', ca = card ? T.fit(names.artist, 'dc_np_mini', tw) : '';
-        const redrawn = slot('npcard', [C.x, C.y, C.w, C.h], card ? art + '|' + ct + '|' + ca : '', (sf, x, y) => {
-            if (!card) return;
-            sf.blit(this._art(m, C.art), x + C.pad, y + C.pad, C.art, C.art);
-            sf.text(ct, x + (tx - C.x), y + 10, { font: 'dc_np_small', color: WHITE });
-            sf.text(ca, x + (tx - C.x), y + 44, { font: 'dc_np_mini', color: BLUE });
-        });
-        if (redrawn) this.slots['left:npcardbar'] = null;        // the card's rect takes the progress line with it
-        const cb = C.y + C.h - 22, cbw = Math.max(40, tw - 12 - Math.ceil(room('dc_np_mini')));
-        slot('npcardbar', [tx, cb - 6, tw, 20], card && p >= 0 ? String(Math.round(p * cbw)) + '|' + times : '', (sf, x, y) => {
-            if (!card || p < 0) return;
-            sf.rect(x, y + 6, cbw, 4, [40, 70, 110, 255]);
-            sf.rect(x, y + 6, Math.max(2, p * cbw), 4, [60, 180, 255, 255]);
-            sf.text(times, x + cbw + 10, y - 4, { font: 'dc_np_mini', color: SOFT });
-        });
+        const small = () => {
+            const C = G.NP_CARD, ax = C.x + C.pad, tx = ax + C.art + 16, tw = C.x + C.w - 16 - tx;
+            const ct = card ? T.fit(names.title, 'dc_np_small', tw) : '', ca = card ? T.fit(names.artist, 'dc_np_mini', tw) : '';
+            const redrawn = slot('npcard', [C.x, C.y, C.w, C.h], card ? art + '|' + ct + '|' + ca : '', (sf, x, y) => {
+                if (!card) return;
+                sf.blit(this._art(m, C.art), x + C.pad, y + C.pad, C.art, C.art);
+                sf.text(ct, x + (tx - C.x), y + 10, { font: 'dc_np_small', color: WHITE });
+                sf.text(ca, x + (tx - C.x), y + 44, { font: 'dc_np_mini', color: G.COL.artist });
+            });
+            if (redrawn) this.slots[mid + ':npcardbar'] = null;        // the card's rect takes the progress line with it
+            const cb = C.y + C.h - 22, cbw = Math.max(40, tw - 12 - Math.ceil(room('dc_np_mini')));
+            slot('npcardbar', [tx, cb - 6, tw, 20], card && p >= 0 ? String(Math.round(p * cbw)) + '|' + times : '', (sf, x, y) => {
+                if (!card || p < 0) return;
+                sf.rect(x, y + 6, cbw, 4, G.COL.track);
+                sf.rect(x, y + 6, Math.max(2, p * cbw), 4, G.COL.bar);
+                sf.text(times, x + cbw + 10, y - 4, { font: 'dc_np_mini', color: SOFT });
+            });
+        };
 
-        // large, in the map's place
-        const md = G.MEDIA, mtx = md.x + md.tx, mtw = md.x + md.w - mtx;
-        const title = big ? T.fit(names.title, 'dc_np_title', mtw) : '';
-        const artist = big ? T.fit(names.artist, 'dc_np_small', mtw) : '';
-        const album = big ? T.fit(names.album, 'dc_np_mini', mtw) : '';
-        slot('npart', [md.x, md.y, md.art, md.art], big ? art : '', (sf, x, y) => {
-            if (big) sf.blit(this._art(m, md.art), x, y, md.art, md.art);
-        });
-        slot('np', [mtx, md.y, mtw, md.barY - 22], big ? title + '|' + artist + '|' + album : '', (sf, x, y) => {
-            if (!big) return;
-            const ox = x;
-            sf.text(title, ox, y + md.titleY, { font: 'dc_np_title', color: WHITE });
-            sf.text(artist, ox, y + md.artistY, { font: 'dc_np_small', color: BLUE });
-            if (album) sf.text(album, ox, y + md.artistY + 40, { font: 'dc_np_mini', color: SOFT });
-        });
-        const bw = Math.min(md.barW, mtw - 18 - Math.ceil(room('dc_np_small')));
-        slot('npbar', [mtx, md.y + md.barY - 16, mtw, 44], big && p >= 0 ? String(Math.round(p * bw)) + '|' + times : '', (sf, x, y) => {
-            if (!big || p < 0) return;
-            const by = y + 16;
-            sf.rect(x, by, bw, md.barH, [40, 70, 110, 255]);
-            sf.rect(x, by, Math.max(2, p * bw), md.barH, [60, 180, 255, 255]);
-            sf.circle(x + Math.max(6, p * bw), by + md.barH / 2, 6, WHITE);
-            sf.text(times, x + bw + 16, by - 14, { font: 'dc_np_small', color: SOFT });
-        });
+        // large, in the map's place: the cover with its text beside it, or (MEDIA.stack) under it
+        const large = () => {
+            const md = G.MEDIA, st = !!md.stack, mtx = st ? md.x : md.x + md.tx, mtw = md.x + md.w - mtx, align = st ? 'center' : 'left';
+            const title = big ? T.fit(names.title, 'dc_np_title', mtw) : '';
+            const artist = big ? T.fit(names.artist, 'dc_np_small', mtw) : '';
+            const album = big ? T.fit(names.album, 'dc_np_mini', mtw) : '';
+            const top = st ? md.titleY - 8 : 0;                           // where the text's own rect starts
+            slot('npart', [st ? md.x + Math.round((md.w - md.art) / 2) : md.x, md.y, md.art, md.art], big ? art : '', (sf, x, y) => {
+                if (big) sf.blit(this._art(m, md.art), x, y, md.art, md.art);
+            });
+            slot('np', [mtx, md.y + top, mtw, md.barY - 22 - top], big ? title + '|' + artist + '|' + album : '', (sf, x, y, w) => {
+                if (!big) return;
+                const oy = y - top;
+                sf.text(title, x, oy + md.titleY, { font: 'dc_np_title', color: WHITE, align, w });
+                sf.text(artist, x, oy + md.artistY, { font: 'dc_np_small', color: G.COL.artist, align, w });
+                if (album) sf.text(album, x, oy + md.artistY + 40, { font: 'dc_np_mini', color: SOFT, align, w });
+            });
+            const tr = Math.ceil(room('dc_np_small')), bw = Math.min(md.barW, mtw - 18 - tr), off = st ? Math.round((mtw - bw - 16 - tr) / 2) : 0;
+            slot('npbar', [mtx, md.y + md.barY - 16, mtw, 44], big && p >= 0 ? String(Math.round(p * bw)) + '|' + times : '', (sf, x, y) => {
+                if (!big || p < 0) return;
+                const by = y + 16, x0 = x + off;
+                sf.rect(x0, by, bw, md.barH, G.COL.track);
+                sf.rect(x0, by, Math.max(2, p * bw), md.barH, G.COL.bar);
+                sf.circle(x0 + Math.max(6, p * bw), by + md.barH / 2, 6, WHITE);
+                sf.text(times, x0 + bw + 16, by - 14, { font: 'dc_np_small', color: SOFT });
+            });
+        };
+        // the one that goes is cleared before the other is drawn: between the round dials their places overlap
+        if (card) { large(); small(); } else { small(); large(); }
         return drew;
     }
 
@@ -721,7 +820,7 @@ class DcCluster {
     /** The backdrop's map uniforms: Waze's window, the card's plate, BMW's map and its area, the drive mode badge's place. */
     _mapUniforms(card, low) {
         const a = (this.cfg.stockMap || [416, 120, 1088, 480]);
-        this._uniform('plate', 'u_map', [this._mapUp() ? 1 : 0, card ? 1 : 0, this._oemMap() ? 1 : 0, low ? G.MODE.low : 0]);
+        this._uniform('plate', 'u_map', [this._mapUp() ? 1 : 0, card ? 1 : 0, this._oemMap() ? 1 : 0, low ? this.G.MODE.low : 0]);
         this._uniform('plate', 'u_oem', [a[0], a[1], a[0] + a[2], a[1] + a[3]]);
     }
 
@@ -739,7 +838,7 @@ class DcCluster {
             if (this.mapKey) { this.cr.unhost('panel', 'map'); this.mapKey = null; this.log.info('map: let go (the theme is off)'); }
             return;
         }
-        const M = G.MAP, MW = 1088, MH = 480;
+        const M = this.G.MAP, MW = 1088, MH = 480;
         let m;
         if (want) {
             const ax = M.aim[0], ay = M.aim[1], asp = M.w / M.h;
@@ -758,10 +857,10 @@ class DcCluster {
             this.log.info(want ? 'map: hosting Waze\'s map at ' + [M.x, M.y, M.w, M.h].join(',') : 'map: Waze\'s map hidden while the theme covers the cluster');
         }
         const media = !!this.data.snapshot().media;
-        this._mapUniforms(this._mapShown() && media, !media);
+        this._mapUniforms(this._mapShown() && media, this._badgeLow(media));
         const oem = this._oemMap();
         if (oem !== this.oemShown) { this.oemShown = oem; this.log.info(oem ? 'map: Waze isn\'t connected, BMW\'s own map shows through' : 'map: BMW\'s own map covered'); }
-        ['np', 'npart', 'npbar', 'npcard', 'npcardbar', 'mode', 'modeLow'].forEach((k) => { this.slots['left:' + k] = null; });   // now playing moves with the map
+        ['np', 'npart', 'npbar', 'npcard', 'npcardbar', 'mode', 'modeLow'].forEach((k) => { this.slots[this.G.AT.mid + ':' + k] = null; });   // now playing moves with the map
     }
 
     /**
@@ -796,12 +895,36 @@ class DcCluster {
             else { this.log.info('theme off: BMW\'s own cluster'); this._drop(); this._mapState(); }
             return;
         }
+        if (key === 'layout') { this._layout(); return; }
         if (key === 'mapInTheme' || key === 'oemMap') this._mapState();
         if (key === 'redline') this.data.car.setRedline(this.settings.get('redline'));
         if (key === 'autoStart') return;
         // units and warnings change text: draw every slot again on the next tick
-        Object.keys(this.slots).forEach((k) => { if (!/^top:|flag|Icon|sep|:E$|:F$/.test(k)) this.slots[k] = null; });
+        if (key === 'units' && this.G.id !== 'dc') this._wipe(this.G.AT.speed);        // another scale, its numbers elsewhere
+        Object.keys(this.slots).forEach((k) => { if (!/^top:|flag|Icon|sep|:E$|:F$|:caption$|:[vr](mph|km\/h)?\d+$/.test(k)) this.slots[k] = null; });
+        if (this.layers && (key === 'units' || key === 'redline')) this._drawStatic();
         this._tick();
+    }
+
+    /** The setting "Cluster layout" changed: the layers go and the new layout's come, Waze's map with them. */
+    _layout() {
+        const G = layout(this.settings.get('layout'));
+        if (G === this.G) return;
+        this.log.info('layout: ' + G.id);
+        this._drop();
+        this.G = G;
+        this.refusals = 0; this.retryAt = 0; this.trouble = null;
+        if (this.cr.ready) this._build();
+        this._mapState();
+    }
+
+    /** Empties a text layer; all of it is drawn afresh. */
+    _wipe(name) {
+        const t = this.surfaces[name];
+        if (!t) return;
+        t.s.clear(0, 0, t.box.w, t.box.h);
+        Object.keys(this.slots).forEach((k) => { if (k.indexOf(name + ':') === 0) delete this.slots[k]; });
+        this.cr.pixels(t.ref, [{ x: 0, y: 0, w: t.box.w, h: t.box.h }], t.s.region(0, 0, t.box.w, t.box.h));
     }
 
     /** For the center screen: what is up and why not. */
@@ -816,6 +939,7 @@ class DcCluster {
             data: s.demo ? 'Demo data (no car signals yet)' : 'Live car data',
             view: 'Gauges: ' + this.viewName() + ' (BC button or Next gauges to change)',
             mode: s.mode || '--',
+            layout: this.G.id,
             tyres: this._tyreText(s),
         };
     }
@@ -845,6 +969,25 @@ function blankTile(w) {
         blanks[w] = s.buf;
     }
     return blanks[w];
+}
+
+/** The pixels of a small round gauge's arc in a w x w box: [x, y, coverage, where along the sweep (0..1)], worked out once. */
+const arcs = {};
+function podArc(w, r, sweep) {
+    const key = w + '|' + r + '|' + sweep;
+    if (!arcs[key]) {
+        const out = [], c = w / 2;
+        for (let y = 0; y < w; y++) {
+            for (let x = 0; x < w; x++) {
+                const dx = x + 0.5 - c, dy = y + 0.5 - c, cov = Math.min(1, 3 - Math.abs(Math.sqrt(dx * dx + dy * dy) - r));
+                if (cov <= 0) continue;
+                const s = Math.atan2(dx, -dy) * 180 / Math.PI / sweep + 0.5;
+                if (s >= 0 && s <= 1) out.push([x, y, cov, s]);
+            }
+        }
+        arcs[key] = out;
+    }
+    return arcs[key];
 }
 
 /** For the log: how long the head unit and DC have been up. */

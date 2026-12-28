@@ -152,5 +152,33 @@ const TEXT = {
     bottom: { x: 40, y: 656, w: 1860, h: 56 },      // the bottom row
 };
 
-module.exports = { W, H, REV, SLANT, lean, STRIPE, TELLTALE, FRAME_STEP, FRAME_A, FRAME_B, FRAME, CRUISE, GEAR, GAUGES, SPEED, MODE, MAP,
-    LIMIT, MEDIA, NP_CARD, LINES, BOTTOM, TEXT };
+/** What the drawing code (dc_cluster.js) needs to know of a layout beyond its boxes. The other layouts (dc_layouts.js) give
+ *  the same fields. */
+/** The effect layers: [name, box, z]; the text layers of TEXT come on top. */
+const EFFECTS = [
+    ['plate', { x: 0, y: 0, w: W, h: H }, 0], ['rev', REV.layer, 1], ['gauges', GAUGES.layer, 1], ['bottom', BOTTOM.layer, 1],
+];
+/** The text layer each readout is drawn on ('mid': the speed limit sign, now playing, the drive mode badge). */
+const AT = { speed: 'right', cruise: 'right', gear: 'right', rows: 'right', rpm: 'top', mid: 'left' };
+/** The gear's centre and its slot's width. */
+GEAR.cx = lean((GEAR.l + GEAR.r) / 2, GEAR.y0, (GEAR.y0 + GEAR.y1) / 2);
+GEAR.cy = (GEAR.y0 + GEAR.y1) / 2;
+GEAR.w = 150;
+/** The line under the rev bar's right end: its unit, eDRIVE, or that there is no reading. */
+const RPM = { x: REV.xAt(REV.max + REV.over, REV.bot) - 150, y: 128, w: 150, h: 26, align: 'right', label: 'RPM x 1000' };
+SPEED.w = 476;
+CRUISE.style = 'row';
+GAUGES.style = 'lean';
+/** The scale's numbers: { key, text, at (its text layer), x (the number's centre), y (its cell's top; centre: true, its middle),
+ *  w (its slot's width; the number's own without), colour }. */
+const labels = () => {
+    const out = [];
+    for (let k = 0; k <= REV.max; k++) out.push({ key: 'n' + k, at: 'top', text: String(k), x: REV.xAt(k, REV.top) - 8, y: 56, w: 60 });
+    return out;
+};
+const FONT = { speed: 'dc_speed', unit: 'dc_unit', gear: 'dc_gear', scale: 'dc_scale', big: 'dc_big', small: 'dc_small', val: 'dc_val', lab: 'dc_lab', mode: 'dc_mode', rpm: 'dc_lab' };
+/** The colours that differ between layouts: the gauge labels, the gear, the song's artist, its progress bar and its track. */
+const COL = { label: [60, 170, 255, 255], gear: [246, 248, 252, 255], artist: [110, 195, 255, 255], bar: [60, 180, 255, 255], track: [40, 70, 110, 255] };
+
+module.exports = { id: 'dc', W, H, REV, SLANT, lean, STRIPE, TELLTALE, FRAME_STEP, FRAME_A, FRAME_B, FRAME, CRUISE, GEAR, GAUGES, SPEED, MODE, MAP,
+    LIMIT, MEDIA, NP_CARD, LINES, BOTTOM, TEXT, EFFECTS, AT, RPM, FONT, COL, labels };

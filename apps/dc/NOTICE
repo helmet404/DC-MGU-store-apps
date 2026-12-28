@@ -17,8 +17,8 @@ Besides its own code, the app ships with:
    Copyright 2020 The Saira Project Authors (https://github.com/Omnibus-Type/Saira),
    under the SIL Open Font License 1.1, reproduced below.
 
-4. The Barlow typeface (assets.pack, fonts/dc_np_*): pre-rendered glyphs of Barlow and Barlow Semi
-   Condensed, Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow),
+4. The Barlow typeface (assets.pack, fonts/dc_np_*, dc_sign_* and ly_*): pre-rendered glyphs of
+   Barlow and Barlow Semi Condensed, Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow),
    under the SIL Open Font License 1.1, reproduced below.
 
 ----------------------------------------------------------------------------------------------

@@ -269,6 +269,20 @@ DC_FONTS = [
     ('dc_np_title', 'BarlowSemiCondensed-SemiBold.ttf', 46, ''.join(chr(i) for i in range(32, 127))),
     ('dc_np_small', 'Barlow-Medium.ttf', 30, ''.join(chr(i) for i in range(32, 127))),
     ('dc_np_mini', 'Barlow-Medium.ttf', 24, ''.join(chr(i) for i in range(32, 127))),   # the now playing card's artist and times
+    # the other cluster layouts (dc_layouts.js): Barlow, upright
+    ('ly_speed', 'BarlowSemiCondensed-SemiBold.ttf', 124, DIGITS + '.-'),
+    ('ly_gear', 'BarlowSemiCondensed-SemiBold.ttf', 112, DIGITS + 'PRNDSM-'),
+    ('ly_dial', 'BarlowSemiCondensed-SemiBold.ttf', 92, DIGITS + 'PRNDSM-'),          # the number inside a round dial
+    ('ly_gear_s', 'BarlowSemiCondensed-SemiBold.ttf', 66, DIGITS + 'PRNDSM-'),       # under the speed (G80 inspired, M Sport)
+    ('ly_num', 'BarlowSemiCondensed-SemiBold.ttf', 46, DIGITS + '.-'),               # the revs as a number (Live Cockpit)
+    ('ly_scale', 'Barlow-Medium.ttf', 27, DIGITS),
+    ('ly_unit', 'Barlow-Medium.ttf', 25, UPPER + LOWER + DIGITS + ' /.-'),
+    ('ly_lab', 'Barlow-Medium.ttf', 22, UPPER + LOWER + DIGITS + ' -./'),
+    ('ly_tiny', 'Barlow-Medium.ttf', 16, UPPER + LOWER + DIGITS + ' -./°%'),         # the small round gauges (Round dials)
+    ('ly_val', 'BarlowSemiCondensed-SemiBold.ttf', 34, DIGITS + UPPER + LOWER + ' .-+°%/'),
+    ('ly_mode', 'BarlowSemiCondensed-SemiBold.ttf', 36, UPPER + ' +'),
+    ('ly_big', 'BarlowSemiCondensed-SemiBold.ttf', 41, DIGITS + ' .-+'),
+    ('ly_small', 'Barlow-Medium.ttf', 28, UPPER + LOWER + '°/% '),
     # the speed limit sign (dc_sign.js paintSign): the US SPEED LIMIT and Canadian MAXIMUM signs' words and number, the round sign's
     ('dc_sign_word', 'BarlowSemiCondensed-SemiBold.ttf', 17, 'SPEEDLIMTAXUkm/h'),
     ('dc_sign_num', 'BarlowSemiCondensed-SemiBold.ttf', 50, DIGITS),
