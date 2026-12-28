@@ -30,6 +30,8 @@ function startCluster(ctx) {
 }
 
 mgu.run({
+    // before BMW's SDK starts: at power-up it waits for the center screen, up to minutes, and the cluster needs nothing of it
+    backgroundFirst: true,
     background(bg) {
         if (bg.settings.get('autoStart') === false) { bg.log.info('Start with the car is off: waiting to be opened'); return null; }
         return startCluster(bg);

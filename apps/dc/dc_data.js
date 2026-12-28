@@ -232,8 +232,14 @@ class DcData {
         this.bc = new BcButton(() => { if (this.hooks.onBc) this.hooks.onBc(); });
         this.vstate = new VehicleState(this.log, () => { if (this.hooks.onState) this.hooks.onState(); });
 
+        // asked for first: signals are set up one after another, and nothing is drawn before this one (or 3 s) is there
+        const VC = 'de.bmw.infrastructure.VehicleCondition';
+        Promise.resolve(ctx.signals.watch(VC, '1', { VehicleCondition: (v) => this.vstate.feed(v) }, this.log)).then((r) => {
+            this.log.info('signal VehicleCondition' + (r && r.error ? ' error: ' + r.error : ' subscribed'));
+            if (r && r.error) this.vstate.absent();
+        }).catch((e) => { this.log.warn('signal VehicleCondition: ' + e); this.vstate.absent(); });
+
         const extra = {
-            'de.bmw.infrastructure.VehicleCondition': { VehicleCondition: (v) => this.vstate.feed(v) },
             'de.bmw.infotainment.KombiIF': {
                 $gone: () => { this.fuelL = null; this.rangeKm = null; },
                 statusRangeTankStatus: (v) => {
@@ -325,6 +331,13 @@ class DcData {
     }
 
     demo() { return !!this.car.data().demo; }
+
+    /** When the car last said that it runs (revs over idle's least, or rolling; mono ms), or null: for the switch-off guard. */
+    ranAt() {
+        const L = this.car.live, at = this.car.at;
+        const rpm = L.rpm > 400 && isNum(at.rpm) ? at.rpm : null, speed = L.speed > 3 && isNum(at.speed) ? at.speed : null;
+        return rpm === null ? speed : speed === null ? rpm : Math.max(rpm, speed);
+    }
 
     /** Setting "phev" (a 330e and other plug-in hybrids): the battery is there from the start, read all the time. */
     phev() { return this.ctx.settings.get('phev') !== false; }

@@ -45,6 +45,7 @@
  * Every timer and callback runs inside guard(): on the car an uncaught exception exits the app, and a second unexpected
  * exit uninstalls it.
  */
+const os = require('os');
 const { ClusterRender, DEFAULT_PATH } = require('./cluster_render_client');
 const Waze = require('./waze');
 const DcData = require('./dc_data');
@@ -62,7 +63,7 @@ const TACH_MS = 33, TICK_MS = 100, STATUS_MS = 5000;
 const FLASH_MS = 120;                 // the shift flash's on / off time
 const REHOST_MS = [3000, 10000, 30000, 60000];   // Waze's map beside our window this long: host it again (1st, 2nd .. try)
 const REHOST_GAP_MS = 1500;           // between letting go and hosting again, so Waze sees both
-const REFUSED_MS = [10000, 30000, 60000, 300000];   // cluster-render refused a layer (its pixel memory full): asked again after
+const REFUSED_MS = [2000, 3000, 5000, 5000, 10000, 10000, 20000, 30000, 60000, 300000];   // cluster-render refused a layer (its pixel memory full): asked again after
 const SPEED_STICK = 0.65;             // the shown speed moves on once the real one is this far from it, so it doesn't flicker at x.5
 
 const WHITE = [246, 248, 252, 255];
@@ -121,7 +122,7 @@ class DcCluster {
         this.refused = {}; this.refusals = 0; this.retryAt = 0;     // layers cluster-render wouldn't make, and when to ask again
         this.trouble = null;                                        // why nothing can be drawn, for the page
         this.cr = new Service(ctx.spec.id, BENCH_SOCKET || this.cfg.socketPath || DEFAULT_PATH);
-        this.cr.on('ready', () => this.guard('ready', () => { this.trouble = null; this.refusals = 0; this.log.info('cluster-render ready (backend ' + this.cr.backend + ')'); this._build(); }));
+        this.cr.on('ready', () => this.guard('ready', () => { this.trouble = null; this.refusals = 0; this.log.info('cluster-render ready (backend ' + this.cr.backend + '), ' + upText()); this._build(); }));
         this.cr.on('quarantine', (reason) => this.guard('quarantine', () => {
             const t = 'Kept off the cluster by cluster-render until the next ignition cycle' + (reason ? ' (' + reason + ')' : '');
             if (t !== this.trouble) this.log.warn(t);
@@ -133,6 +134,7 @@ class DcCluster {
             this.layerStates[ref] = state;
             if (old !== state && (state === 'error' || state === 'waiting' || state === 'suspended'))
                 this.log.warn('layer ' + this._nameOf(ref) + ' ' + state + (reason ? ': ' + reason : ''));
+            if (old !== state && state === 'shown') this._shown();
         }));
         this.cr.on('target', (name, state, holder, reason) => this.guard('target', () => {
             const t = name + ' ' + state + (holder ? ' (' + holder + ')' : '') + (reason ? ': ' + reason : '');
@@ -157,14 +159,16 @@ class DcCluster {
     start() {
         if (this.started) return;
         this.started = true;
-        this.log.info('DC: connecting to cluster-render');
+        this.log.info('DC: connecting to cluster-render, ' + upText());
+        this.onSince = { t: mono(), what: 'DC started' };       // what the time to the first picture is counted from (_shown)
         this.data.start();
         this.waze.start();
         this.cr.connect();
         this.tachTimer = setInterval(() => this.guard('tach', () => this._tach()), TACH_MS);
         this.tickTimer = setInterval(() => this.guard('tick', () => this._tick()), TICK_MS);
-        this.statusTimer = setInterval(() => this.guard('status', () => { this._wants(); this._askAgain(); }), STATUS_MS);
+        this.statusTimer = setInterval(() => this.guard('status', () => this._wants()), STATUS_MS);
         this._mapState();
+        setImmediate(() => { try { FONTS.forEach((f) => T.font(f)); } catch (e) { /* _build says so */ } });   // read by the time they are needed
     }
 
     stop() {
@@ -336,7 +340,17 @@ class DcCluster {
         } else this.refused[name] = true;
     }
 
-    /** Every 5 s: the layers refused before, when their time has come. */
+    /** A layer shows: once the backdrop and the speed both do, how long that took since the car was switched on (or DC started). */
+    _shown() {
+        const up = (n) => this.layers && this.layerStates[this.layers[n]] === 'shown';
+        if (!this.onSince || !up('plate') || !up('t_right')) return;
+        const s = ((mono() - this.onSince.t) / 1000).toFixed(1);
+        this.startText = 'on the cluster ' + s + ' s after ' + this.onSince.what;
+        this.log.info('the theme is ' + this.startText + ', ' + upText());
+        this.onSince = null;
+    }
+
+    /** The layers refused before, when their time has come. */
     _askAgain() {
         if (!this.retryAt || mono() < this.retryAt || !this.cr.ready) return;
         this.retryAt = 0;
@@ -354,8 +368,10 @@ class DcCluster {
     }
 
     _vehicleState() {
-        if (this.data.vstate.drop()) this._drop();
-        else if (!this.data.vstate.hold() && this.cr.ready && this.themeOn()) this._build();
+        if (this.data.vstate.drop()) { this._drop(); this.refusals = 0; this.retryAt = 0; this.onSince = null; this.wasOff = true; return; }
+        if (this.data.vstate.hold()) return;
+        if (this.wasOff) { this.wasOff = false; this.onSince = { t: mono(), what: 'the car was switched on' }; }
+        if (this.cr.ready && this.themeOn()) this._build();
     }
 
     /** Sends a uniform only when its value changed. */
@@ -454,6 +470,8 @@ class DcCluster {
 
     /** Every 100 ms: the readouts, the gauge bars, the fuel bar and tyres. */
     _tick() {
+        this.data.vstate.running(this.data.ranAt());
+        if (this.retryAt) this._askAgain();
         if (!this.layers) return;
         const s = this.data.snapshot(), B = G.BOTTOM, SP = G.SPEED, GR = G.GEAR, K = G.GAUGES;
 
@@ -793,7 +811,7 @@ class DcCluster {
         const s = this.data.snapshot();
         return {
             cluster: !this.themeOn() ? 'Off: BMW\'s own cluster (BMW cluster / DC to turn it on)' : this.trouble ? this.trouble : !this.cr.ready ? 'Waiting for cluster-render' : !this.layers ? 'Waiting (vehicle state ' + this.data.vstate.text() + ')'
-                : shown === total ? 'Drawing on the cluster (' + total + ' layers)' : 'Drawing: ' + shown + ' of ' + total + ' layers shown',
+                : shown === total ? 'Drawing on the cluster (' + total + ' layers)' + (this.startText ? ', ' + this.startText.replace('on the cluster ', '') : '') : 'Drawing: ' + shown + ' of ' + total + ' layers shown',
             map: this.themeOn() ? this.waze.info().text : 'Theme off: Waze uses BMW\'s own cluster',
             data: s.demo ? 'Demo data (no car signals yet)' : 'Live car data',
             view: 'Gauges: ' + this.viewName() + ' (BC button or Next gauges to change)',
@@ -828,6 +846,9 @@ function blankTile(w) {
     }
     return blanks[w];
 }
+
+/** For the log: how long the head unit and DC have been up. */
+function upText() { return 'head unit up ' + Math.round(os.uptime()) + ' s, DC up ' + process.uptime().toFixed(1) + ' s'; }
 
 /** A 0..1 reading rounded to 1/200, so a tiny wobble sends no uniform; negatives (no reading) stay -1. */
 function q(v) { return v < 0 ? -1 : Math.round(v * 200) / 200; }

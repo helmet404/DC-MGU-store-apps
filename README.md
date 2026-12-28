@@ -67,6 +67,13 @@ Add your repository as a source (`helmet404/DC-MGU-store-apps`, on its branch **
 
 The defaults are set for a tuned 330e: mph, °C and psi, UK speed limit signs, gauge bars for a tuned car (**Gauge bars** has a standard 330e too), red zone from 6,500 rpm, 40 L tank, the Waze map on, plug-in hybrid features on, and tyres red under the car's own target pressure. Change them under **All settings** on DC's page. Every setting and button is listed in [apps/dc/README.md](apps/dc/README.md#settings).
 
+What's new in 1.3.2, the theme sooner after switch-on:
+
+- DC starts drawing before the center screen is ready. Until now it waited for iDrive to start and build DC's page, which can take minutes after the head unit starts.
+- It waits for the car's state first, so nothing is drawn in a parked car. cluster-render can keep an app off the cluster for that.
+- A state that stands still (the car says it is starting, or nothing useful) no longer keeps the theme away: 5 seconds at most, and not at all once the engine runs or the car rolls.
+- DC's page shows how long the theme took, for example "Drawing on the cluster (8 layers), 1.2 s after the car was switched on". `dc.log` has every step, with how long the head unit had been up.
+
 What's new in 1.3.1, after a check of the whole cluster code:
 
 - A reading the car no longer sends shows `--`. Before, the last speed, revs, temperature or gear could stay on the screen. In a car, DC never shows its demo drive by itself any more.

@@ -79,7 +79,7 @@ DC's page shows whether the theme is drawing on the cluster, the map's state, li
 | Oil temperature warning | **130 °C**, 110–150, Off | The oil temperature gauge turns red from this. |
 | Coolant temperature warning | **115 °C**, 100–125, Off | The water temperature gauge and the coolant reading in the bottom row turn red from this. |
 | Boost warning | **Off**, 0.8–2.0 bar | The boost gauge turns red from this. |
-| Start with the car | **On**, Off | Starts DC with the car. Off: the theme waits until you open DC's page. |
+| Start with the car | **On**, Off | Starts DC with the car, before the center screen is ready. Off: the theme waits until you open DC's page. |
 | Demo data | **Auto (only without a car)**, On, Off | Made-up readings, for trying the theme on the bench. Auto never shows them in a car. |
 
 ## How it's built

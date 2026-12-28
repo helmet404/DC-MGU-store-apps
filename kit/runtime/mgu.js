@@ -495,7 +495,7 @@ async function run(impl) {
 }
 async function runInner(impl) {
     const app = new OnlineApp();
-    log.info('starting ' + SPEC.id + ' ' + SPEC.version);
+    log.info('starting ' + SPEC.id + ' ' + SPEC.version + ' (head unit up ' + Math.round(require('os').uptime()) + ' s, node up ' + process.uptime().toFixed(1) + ' s)');
     // interfaces this unit lacks, which the installer left out (app.json "_optional")
     try {
         const missing = JSON.parse(fs.readFileSync(path.join(__dirname, 'missing-interfaces.json'), 'utf8'));
@@ -514,19 +514,32 @@ async function runInner(impl) {
         patchStartWidgetEvents(app);
         app.on('startWidgetInitialized', (rhmiApp) => { log.info('widget initialized'); widget.attach(rhmiApp); });
     }
-    await app.start();
-    active();
     const settings = new Settings(SPEC.settings);
     // impl.background(bg): what the app does with or without its screens (app.json "autostart": true, an app the
     // platform starts by itself at power-up, without screens); bg = { app, log, settings, signals, spec, dataDir }.
     // What it returns is ctx.background for impl.start. (After cauliflowermossgrape/idrive7-apps' kit, MIT.)
     let background = null;
-    if (impl && impl.background) {
+    const runBackground = async () => {
+        if (!(impl && impl.background)) return;
         try {
             background = await impl.background({ app, log, settings, signals: require('./signals'), spec: SPEC, dataDir: DATA_DIR });
         } catch (e) { log.error('background start: ' + (e && e.stack || e)); }
-        if (!app.rhmiApplication) { log.info('no screens for this start (start reason ' + app.startReason + '): running in the background'); return; }
+    };
+    // impl.backgroundFirst: before the SDK's start, which at power-up waits for the HMI and builds the app's screens
+    // there: several waits in a row of up to a minute each (the SDK's someip.proxyAvailabilityTimeoutMs). Signals may be
+    // watched before it (cauliflowermossgrape/idrive7-apps' carclock.js does on cars). Not for a CONFIG_STATE start:
+    // MainApp ends that one again at once.
+    const why = process.argv[process.argv.indexOf('--startReason') + 1], first = !!(impl && impl.backgroundFirst) && why !== 'CONFIG_STATE';
+    if (first) await runBackground();
+    const t0 = process.uptime();
+    try { await app.start(); } catch (e) {
+        if (first && background) log.error('the app\'s screens did not start; what runs in the background goes on');
+        throw e;
     }
+    log.info('the SDK\'s start took ' + (process.uptime() - t0).toFixed(1) + ' s (start reason ' + app.startReason + ')');
+    active();
+    if (!first) await runBackground();
+    if (impl && impl.background && !app.rhmiApplication) { log.info('no screens for this start (start reason ' + app.startReason + '): running in the background'); return; }
     if (!app.rhmiApplication) {
         // The SDK did not create the app's screens: nothing can be shown. Stay up (idle) rather than throw: a
         // crash makes CorruptAppsHandler wipe the app's data, and a second one uninstalls it (issue #39).
