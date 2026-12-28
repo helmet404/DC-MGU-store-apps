@@ -59,7 +59,7 @@ VDEC=h264,hevc,mpeg1video,mpeg2video,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,h263,h2
 ADEC=aac,aac_latm,ac3,eac3,mp1,mp2,mp3,mp1float,mp2float,mp3float,opus,vorbis,flac,alac,dca,truehd,mlp,wmav1,wmav2,wmapro,cook,amrnb,amrwb,adpcm_ms,adpcm_ima_wav,adpcm_ima_qt,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_u8,pcm_f32le,pcm_f64le,pcm_alaw,pcm_mulaw,pcm_dvd,pcm_bluray
 # text subtitles (in the film or a .srt beside it): read out as SubRip, drawn by the app
 SDEC=subrip,srt,ass,ssa,mov_text,webvtt,text
-FILTERS=buffer,abuffer,buffersink,abuffersink,scale,format,aformat,aresample,fps,null,anull,volume,setsar,transpose,hflip,vflip,trim,atrim,yadif,acompressor
+FILTERS=buffer,abuffer,buffersink,abuffersink,scale,format,aformat,aresample,fps,null,anull,volume,setsar,transpose,hflip,vflip,trim,atrim,yadif,acompressor,atempo
 
 ./configure --prefix=/tmp/ffi \
     --disable-everything --disable-autodetect --disable-doc --disable-debug --disable-network \

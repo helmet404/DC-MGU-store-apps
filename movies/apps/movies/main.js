@@ -5,18 +5,18 @@
  * Files   the sticks the head unit mounted (usb.js: /proc/mounts, /media/<label>), their folders and the video files
  *         in them (MKV, MP4, MOV, AVI, WebM, MPG, TS, WMV, FLV, 3GP, OGV ...): a film tapped (or opened with the
  *         controller) plays; one played before shows how far, and starts there again (Settings: Resume).
- * Player  the film as large as the screen under the header allows. Its controls lie over its bottom and go away 4 s
+ * Player  the film as large as the screen under the header allows. Its controls lie over its bottom and go away 3 s
  *         after the last touch while it plays (a tap or a turn of the controller brings them back, a tap on the
  *         picture sends them off): play / pause, 30 s back and on, the film before and after in its folder, the
- *         seek bar (tap or drag), the sound track, subtitles, volume.
+ *         seek bar (tap or drag), the speed (0.5x to 2x), the sound track, subtitles, volume.
  *
  * Decoding is FFmpeg (bin/ffmpeg, bin/ffprobe: built by third_party/ffmpeg/build.sh, LGPL; player.js): its frames go
  * to a frame file the GPU renderer shows itself (kit runtime ctx.video, renderer protocol "Video"), its sound through
  * mgu-pcm to the car's media channel (audio.js). Pictures need the GPU renderer (idrive7-renderd 2.1.19 or later);
  * with the software renderer the app lists the films but cannot show them.
  *
- * While the car drives the picture is hidden and the film pauses (Settings: While driving: sound only plays on;
- * picture and sound, for passengers, changes nothing).
+ * While the car drives the film plays on, for the passengers (Settings: While driving: sound only hides the picture;
+ * pause stops the film until the car stands).
  */
 const fs = require('fs');
 const path = require('path');
@@ -32,7 +32,8 @@ const { Player, prepareBins } = require('./player');
 
 const W = 1600, H = 520, VID = 1;
 const ROW_H = 48, STRIDE = 54;
-const HIDE_MS = 4000;            // the player's controls: gone this long after the last touch or turn while a film plays
+const HIDE_MS = 3000;            // the player's controls: gone this long after the last touch or turn while a film plays
+const SPEEDS = ['0.5', '1', '1.5', '2'];          // the setting's values (app.json)
 const LIT = { literal: true };
 const LITB = { literal: true, font: 'bold' };
 
@@ -157,6 +158,13 @@ mgu.run({
         // what the car's moving stops (Settings: While driving): the film (pause), the picture (sound, picture: no)
         const stopsFilm = () => driving() && settings.get('driving') === 'pause';
         const hidesPicture = () => driving() && settings.get('driving') !== 'picture';
+        // films play on while driving since 1.2.0. A car that saved the old default (pause) along with another setting,
+        // and never chose one here, gets the new one, once; a choice stays
+        if (!settings.values._driving) {
+            const chose = settings.history().some((h) => (h.changes || []).some((c) => c.key === 'driving'));
+            settings.values._driving = 1;
+            if (settings.get('driving') === 'pause') { if (chose) settings._save(); else settings.set('driving', 'picture'); }
+        }
         const opts = () => ({
             maxRes: settings.get('maxRes') || '720',
             maxFps: Number(settings.get('maxFps')) || 30,
@@ -168,6 +176,7 @@ mgu.run({
             shift: (Number(settings.get('shift')) || 0) / 1000,
             night: !!settings.get('night'),
             volume: Math.max(0, Math.min(200, Number(settings.get('volume')) || 0)) / 100,
+            speed: Number(settings.get('speed')) || 1,
         });
         let player = null;
         let now = null;              // { file: { name, path, size }, list: files of its folder }
@@ -382,6 +391,7 @@ mgu.run({
         if (ui.onFocus) ui.onFocus((name, on) => { if (name === 'MAIN' && on) { changed(); setTimeout(changed, 600); } });
         settings.onChange((key) => {
             if (player && ['maxRes', 'maxFps', 'fast', 'audioOut', 'night'].indexOf(key) >= 0) player.restart();
+            if (player && key === 'speed') player.respeed();
             changed();
         });
 
@@ -538,7 +548,7 @@ mgu.run({
 
             const controls = osd && !!(pl && pl.file);
             // what is wrong, if anything: a line over the controls
-            const note = ready ? (lost && state === 'paused' ? 'The car plays another source: Play takes the speakers back' : '') || (soundWords(pl.soundNote) || (state === 'playing' && pl.late > 0.5 ? 'The decoder cannot keep up: a smaller picture size or frame rate helps (Settings)' : '')) : '';
+            const note = ready ? (lost && state === 'paused' ? 'The car plays another source: Play takes the speakers back' : '') || (soundWords(pl.soundNote) || (state === 'playing' && pl.late > 0.5 ? 'The decoder cannot keep up: ' + (Number(settings.get('speed')) > 1 ? 'a lower speed or ' : '') + 'a smaller picture size or frame rate helps (Settings)' : '')) : '';
             const notes = controls && note ? wrap(cv, note, 18, st.w - 56, LIT, 2) : [];
             const top = controls ? end - (own ? 148 : 110) - notes.length * 24 : end;
             area = { x: st.x, y: st.y, w: st.w, h: top - st.y };
@@ -589,6 +599,10 @@ mgu.run({
                 else {
                     // play / pause and around it, in the middle
                     const bh = 64, y = end - 20 - bh, gap = 10, unit = 80, wide = 126;
+                    const two = (x, w, a, b, col) => {
+                        cv.text(a, x + w / 2, y + 25, 14, t.dim, { align: 'center' });
+                        cv.text(fit(cv, b, 19, w - 16, LIT), x + w / 2, y + 49, 19, col || t.text, { literal: true, align: 'center' });
+                    };
                     const keys = [
                         { k: 'prev', run: () => { if (pl.clock() > 5) pl.seek(0); else step(-1); } },
                         { k: 'back', run: () => pl.skip(-30) },
@@ -605,14 +619,14 @@ mgu.run({
                         if (b.k === 'back' || b.k === 'fwd') cv.text('30', kx + w / 2, y + bh - 6, 13, ready ? t.dim : withAlpha(t.dim, 0.5), { align: 'center' });
                         kx += w + gap;
                     });
-                    heads(y + 28, cx - half - 28 - x0);
+                    // left of them the speed: each press the next one
+                    const SW = 90, speed = String(settings.get('speed') || '1'), sx0 = cx - half - gap - SW;
+                    G.button(cv, t, sx0, y, SW, bh, ' ', () => { settings.set('speed', SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]); changed(); }, { key: 'speed' });
+                    two(sx0, SW, 'Speed', speed + 'x', speed !== '1' ? t.sel || t.accent : t.text);
+                    heads(y + 28, sx0 - 28 - x0);
                     // right of it, from the edge: the volume, then the subtitles and the sound track where there is a choice
                     const vol = Math.round(Number(settings.get('volume')) || 0);
                     const setVol = (dv) => () => { settings.set('volume', G.clamp(vol + dv, 0, 200)); changed(); };
-                    const two = (x, w, a, b, col) => {
-                        cv.text(a, x + w / 2, y + 25, 14, t.dim, { align: 'center' });
-                        cv.text(fit(cv, b, 19, w - 16, LIT), x + w / 2, y + 49, 19, col || t.text, { literal: true, align: 'center' });
-                    };
                     const side = [];
                     if (ready && pl.info.audio.length > 1) side.push({ key: 'audio', a: 'Sound', b: pl.audioName(), run: () => pl.nextAudio() });
                     if (ready && (pl.sidecars || []).length + pl.info.subs.filter((s) => s.text).length) side.push({ key: 'subs', a: 'Subtitles', b: pl.subsName(), run: () => pl.nextSubs() });

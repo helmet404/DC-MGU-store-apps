@@ -9,19 +9,22 @@ By helmet404. A film player for the head unit: plug a USB stick into the car and
   More than one stick: a list of sticks first. Hidden and system folders are left out; up to 3000 entries
   per folder.
 - **Player**: the picture on the whole screen under the header, its aspect kept. The controls lie over its
-  bottom and go away 4 s after the last touch while the film plays: a tap on the screen or a turn of the
+  bottom and go away 3 s after the last touch while the film plays: a tap on the screen or a turn of the
   controller brings them back (and does nothing else), a tap on the picture sends them off. They are the time,
-  a seek bar (tap or drag), previous / back 30 s / play-pause / on 30 s / next, the sound track and subtitles
+  a seek bar (tap or drag), previous / back 30 s / play-pause / on 30 s / next, the speed, the sound track and subtitles
   where the film has a choice (each button goes to the next one), and the volume (0 to 200 %), with the film's
   name, size, codec and frame rate. Paused, they stay until the picture is tapped.
 - **Resume**: a film opens where it stopped (`data/resume.json`, the last 400 films); once played to the
   end, it starts from the beginning. With *Then play the next film in the folder* it goes on to the next.
-- **While driving** (above 3 km/h), by default: no picture. The film pauses and goes on by itself when the
-  car stands, or (setting *While driving: Sound only*) its sound plays on without the picture. *While driving:
-  Picture and sound (for passengers)* plays on as when parked; the centre screen is in the driver's view, and
-  many countries forbid video there while the car moves.
+- **Speed**: 0.5x, 1x, 1.5x or 2x, with the *Speed* button (each press the next one) or in Settings; the voices
+  keep their pitch. It stays for the next films until it is changed. Over 1x the film is decoded that much faster,
+  so a film the unit just manages at 1x may fall behind.
+- **While driving** (above 3 km/h), by default (since 1.2.0): the film plays on, picture and sound, for the
+  passengers. **The centre screen is in the driver's view, and many countries forbid video there while the car
+  moves: whoever drives is responsible.** *Settings: While driving* changes it: *Sound only* hides the picture, *Pause*
+  stops the film until the car stands. A choice made there before 1.2.0 stays as it was.
 - Without touch routing, the HMI's buttons under the screen are the controls: Play / Pause, Back 30 s,
-  On 30 s and Next film on the Player page (each shows the time and seek bar for 4 s); Open, Previous, Next
+  On 30 s and Next film on the Player page (each shows the time and seek bar for 3 s); Open, Previous, Next
   and Folder up on the Files page.
 
 ## Formats
@@ -58,7 +61,9 @@ USB stick ──> ffprobe (streams, size, rotation, interlacing)
 - `player.js`: one `ffmpeg` for the picture and one for the sound, from the same point in the film. The
   clock is the sound's (what the speakers played, from `mgu-pcm`), so the picture follows the sound; with no
   sound it is the wall clock. Frames are queued (at most 24 MB) and shown at their time; late ones are
-  dropped. Seeking starts both again from the new point.
+  dropped. Seeking starts both again from the new point. At another speed the sound goes through FFmpeg's `atempo`
+  and the clock runs that much faster or slower; over 1x fewer of the film's frames are asked for, so the
+  *Frame rate* cap holds for what the screen gets.
 - `mgvf.js`: the frame file the renderer reads (PROTOCOL.md *Video*: a 64-byte header, three I420 slots).
   The renderer redraws by itself when a new frame is in it, so the app's own loop runs at 4 fps.
 - `audio.js`: the sound device (iDrive 7: `plug:smartx:CarLifeMedia_CF_48_STEREO`, iDrive 8:
@@ -97,7 +102,7 @@ iDrive 7: the stick's films are listed and play with their picture (1.0.2) and t
 
 These are open until someone runs it in a car:
 
-- The controls that go away by themselves (1.1.1): tried in the emulator only.
+- The controls that go away by themselves (1.1.1) and the speeds other than 1x (1.2.0): tried off the car only.
 - Whether the car goes back to its own source by itself after a film. On iDrive 8 the media channel needs the
   HMI's audio focus (DynamicMediaPlayer), which the app does not ask for yet.
 - How fast the unit decodes: the *Picture size* and *Frame rate* defaults may need to come down. The

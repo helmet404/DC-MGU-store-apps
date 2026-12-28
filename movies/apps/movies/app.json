@@ -1,8 +1,8 @@
 {
   "id": "movies",
   "title": "Movies",
-  "description": "Video player for films on a USB stick (MKV, MP4, MOV, AVI, WebM, MPG, TS, WMV and more), decoded with FFmpeg: folders, resume, sound tracks and subtitles. Pictures only while parked",
-  "version": "1.1.1",
+  "description": "Video player for films on a USB stick (MKV, MP4, MOV, AVI, WebM, MPG, TS, WMV and more), decoded with FFmpeg: folders, resume, speed (0.5x to 2x), sound tracks and subtitles. Films also play while the car moves, for passengers (Settings: While driving)",
+  "version": "1.2.0",
   "vendor": "helmet404",
   "loggingId": "OAA5",
   "mguHmi": ["ID7", "ID8"],
@@ -40,8 +40,10 @@
     }
   ],
   "settings": [
-    {"key": "driving", "label": "While driving", "type": "choice", "default": "pause",
-     "options": [["pause", "Pause"], ["sound", "Sound only (no picture)"], ["picture", "Picture and sound (for passengers)"]]},
+    {"key": "driving", "label": "While driving", "type": "choice", "default": "picture",
+     "options": [["picture", "Picture and sound (for passengers)"], ["sound", "Sound only (no picture)"], ["pause", "Pause"]]},
+    {"key": "speed", "label": "Playback speed", "type": "choice", "default": "1",
+     "options": [["0.5", "0.5x"], ["1", "1x (normal)"], ["1.5", "1.5x"], ["2", "2x"]]},
     {"key": "maxRes", "label": "Picture size", "type": "choice", "default": "720",
      "options": [["480", "Up to 480p (lightest)"], ["720", "Up to 720p"], ["1080", "Up to 1080p"], ["source", "As the film (up to 2048)"]]},
     {"key": "maxFps", "label": "Frame rate", "type": "choice", "default": "30",

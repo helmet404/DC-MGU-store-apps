@@ -13,6 +13,9 @@
  * The clock is the sound: how much of it the speakers played (mgu-pcm's "pos"), since the start, plus the picture
  * shift setting. Without sound (none in the film, sound off, or no way to the speakers) the clock is the wall
  * clock. The sound starts once the first picture is there, so both begin together after a seek.
+ * Speed (opts().speed, 1: as filmed): the sound decoder stretches the sound with its pitch kept (atempo), and the clock
+ * runs through the film that much faster or slower; the picture follows the clock. Over 1 it brings fewer of the film's
+ * frames, so no more of them a second go to the screen than the frame rate setting allows.
  * Pause and seek stop both processes; playing again starts new ones at the place. While paused a seek decodes
  * the one frame there, so the picture follows.
  *
@@ -164,6 +167,9 @@ function frameRate(v, cap) {
     return cap;
 }
 
+/** The speed asked for, within what the sound can be stretched by. */
+function speedOf(o) { const r = Number(o.speed); return r >= 0.5 && r <= 2 ? r : 1; }
+
 /** Volume: S16 samples times g, clipped (g 1: passed through). */
 function gainStream(get) {
     let odd = null;
@@ -189,7 +195,8 @@ function gainStream(get) {
 class Player extends EventEmitter {
     /**
      * o: { bin (folder of the binaries, '' for the PATH), log, frames (mgvf FrameFile), audio (AudioOut),
-     *      opts() -> { maxRes, maxFps, fast, threads, deint, device ({ dev, outch } or null), bufMs, shift (s), night, volume (0..2) } }
+     *      opts() -> { maxRes, maxFps, fast, threads, deint, device ({ dev, outch } or null), bufMs, shift (s), night, volume (0..2),
+     *      speed (0.5..2) } }
      */
     constructor(o) {
         super();
@@ -297,6 +304,8 @@ class Player extends EventEmitter {
         this._change();
         this.emit('progress', this.pos);
     }
+    /** The speed (opts().speed) changed: playing on from here at it, once after the last of several changes. */
+    respeed() { if (this.state === 'playing') this.seek(this.clock()); }
     skip(dt) { this.seek(this.clock() + dt); }
 
     stop() {
@@ -361,14 +370,14 @@ class Player extends EventEmitter {
         const s = this.sess;
         if (!s) return this.pos;
         const o = this.opts();
-        if (s.sound && !s.soundDead && s.posAt) return s.start + s.posFrames / RATE + Math.min(Date.now() - s.posAt, 120) / 1000 + o.shift;
+        if (s.sound && !s.soundDead && s.posAt) return s.start + (s.posFrames / RATE + Math.min(Date.now() - s.posAt, 120) / 1000 + o.shift) * s.speed;
         // waiting for the first picture, or the sound to start
         if (s.sound && !s.soundDead) return s.start;
         if (!s.wall) {
             if (!s.firstAt) return s.start;              // no picture yet: the clock starts with it
             s.wall = { t: Date.now(), at: s.start };
         }
-        return s.wall.at + (Date.now() - s.wall.t) / 1000;
+        return s.wall.at + (Date.now() - s.wall.t) / 1000 * s.speed;
     }
 
     /* ---------- the processes ---------- */
@@ -399,16 +408,21 @@ class Player extends EventEmitter {
 
     _common() { return ['-hide_banner', '-nostdin', '-loglevel', 'error']; }
 
-    /** The picture from t: a process writing raw frames; frames:1 for one frame alone (a seek while paused). */
-    _video(t, one, withSubs) {
+    /**
+     * The picture from t: a process writing raw frames; one: one frame alone (a seek while paused); lean: without the
+     * frames no other needs (a unit that did not keep up at a speed over 1).
+     */
+    _video(t, one, withSubs, lean) {
         const v0 = this.video, o = this.opts();
         const [w, h] = this.fsize;
-        const fps = frameRate(v0, Number(o.maxFps) || 30);
+        const fps = frameRate(v0, (Number(o.maxFps) || 30) / Math.max(1, speedOf(o)));
         const vf = [];
         if (v0.interlaced && o.deint !== false) vf.push('yadif=0:-1:1');
+        // fewer frames than the film has: picked by their time before they are scaled (-r alone keeps the picture 0.1 s late)
+        if (!one && fps < v0.fps - 0.01) vf.push('fps=' + Math.round(fps * 1000) / 1000 + ':start_time=0');
         vf.push('scale=' + w + ':' + h + ':flags=' + (o.fast ? 'fast_bilinear' : 'bilinear') + ':out_range=tv', 'format=yuv420p', 'setsar=1');
         const args = this._common().concat(['-threads', String(o.threads || 4)],
-            o.fast ? ['-skip_loop_filter', 'nonkey', '-flags2', '+fast'] : [],
+            o.fast || lean ? ['-skip_loop_filter', 'nonkey', '-flags2', '+fast'] : [], lean ? ['-skip_frame', 'nonref'] : [],
             t > 0 ? ['-ss', t.toFixed(3)] : [], ['-i', this.file, '-map', '0:' + v0.index, '-an', '-sn', '-dn', '-vf', vf.join(',')],
             one ? ['-frames:v', '1'] : ['-fps_mode', 'cfr', '-r', String(Math.round(fps * 1000) / 1000)],
             ['-pix_fmt', 'yuv420p', '-f', 'rawvideo', 'pipe:1']);
@@ -472,7 +486,7 @@ class Player extends EventEmitter {
         this._kill();
         if (this.prev) { this._killVideo(this.prev); this.prev = null; }
         const o = this.opts();
-        const s = this.sess = { start: t, t0: Date.now(), v: null, sound: null, aproc: null, posFrames: 0, posAt: 0, wall: null, firstAt: 0 };
+        const s = this.sess = { start: t, speed: speedOf(o), t0: Date.now(), v: null, sound: null, aproc: null, posFrames: 0, posAt: 0, wall: null, firstAt: 0 };
         this.stats = { shown: 0, dropped: 0 };
         this.late = 0;
         // the sound: where there is a stream, a way to the speakers, and the last try did not find none
@@ -519,6 +533,7 @@ class Player extends EventEmitter {
         const o = this.opts();
         const af = ['aresample=async=1:first_pts=0'];
         if (o.night) af.push('acompressor=threshold=0.05:ratio=6:attack=10:release=300:makeup=5');
+        if (s.speed !== 1) af.push('atempo=' + s.speed);
         const args = this._common().concat(t > 0 ? ['-ss', t.toFixed(3)] : [], ['-i', this.file, '-map', '0:' + this.atrack.index, '-vn', '-sn', '-dn',
             '-af', af.join(','), '-ac', String(CH), '-ar', String(RATE), '-c:a', 'pcm_s16le', '-f', 's16le', 'pipe:1']);
         const proc = s.aproc = spawn(exe(this.bin, 'ffmpeg'), args, { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -599,7 +614,7 @@ class Player extends EventEmitter {
                 s.resyncAt = Date.now();
                 this.log.info('movies: picture ' + this.late.toFixed(1) + ' s behind, starting it again at ' + now.toFixed(1));
                 this._killVideo(v);
-                s.v = this._video(now + 0.5, false, true);
+                s.v = this._video(now + 0.5 * s.speed, false, true, s.speed > 1);
                 this._wireVideo(s, s.v);
                 this.late = 0;
             }
@@ -612,7 +627,7 @@ class Player extends EventEmitter {
         if (picDone && (soundDone || (d && now > d + 2))) { this._ended(); return; }
         // the next frame's time (at most 40 ms away: the clock is the sound's, it may move on its own)
         let wait = 20;
-        if (v && v.queue.length) wait = Math.max(2, Math.min(40, (v.queue[0].pts - now) * 1000));
+        if (v && v.queue.length) wait = Math.max(2, Math.min(40, (v.queue[0].pts - now) * 1000 / s.speed));
         this.timer = setTimeout(() => { this.timer = null; this._pump(); }, wait);
     }
 
