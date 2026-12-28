@@ -16,7 +16,9 @@ An instrument cluster theme for BMW iDrive 7, set up for a **330e (G20) plug-in 
 
 **Custom cluster theme** in the settings (or **BMW cluster / DC** on DC's page) switches it off for BMW's own cluster. During a warning, such as a speed camera alert, the car shows its own cluster screens; no app can draw over those, and DC comes back when the warning goes.
 
-![DC cluster themes on the bench](docs/images/cluster-dc.png)
+![DC cluster themes with the map, on the bench](docs/images/cluster-dc.png)
+
+*The theme as it draws on the bench, with demo readings. The map is a drawn example: on the car it is Waze's, or BMW's own.*
 
 The full description of what each part shows, and where it gets it from, is in [apps/dc/README.md](apps/dc/README.md).
 

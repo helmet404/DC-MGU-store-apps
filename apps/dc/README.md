@@ -2,7 +2,13 @@
 
 One instrument cluster theme for BMW iDrive 7, drawn over the whole 1920x720 cluster through cluster-render. Set up for a **330e (G20) plug-in hybrid**: 40 L tank, red zone from 6,500 rpm, and the battery shown all the time. Runs on the car's Node 8.
 
-![DC cluster themes on the bench](../../docs/images/cluster-dc.png)
+![DC cluster themes with the map, on the bench](../../docs/images/cluster-dc.png)
+
+*The theme as it draws on the bench, with demo readings. The map is a drawn example: on the car it is Waze's, or BMW's own.*
+
+![DC cluster themes with the map off, on the bench](../../docs/images/cluster-dc-nomap.png)
+
+*With **Show Waze map on the left** off: what is playing takes the map's place.*
 
 A straight blue rev bar along the top that lights up to your revs, the Waze map on the left (BMW's own map when Waze isn't connected) with the drive mode and now playing over it, the cruise control or speed limiter, your speed and a big gear on the right beside gauges the BC button cycles (boost and oil temperature, water temperature and oil pressure, boost, torque and power), and a bottom row with range and fuel %, a fuel bar, a car whose tyres turn green or red with their pressure, the battery, coolant and outside temperature. **Custom cluster theme** (or the **BMW cluster / DC** button) switches it off for BMW's own cluster.
 
