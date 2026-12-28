@@ -5,7 +5,7 @@
  * Files   the sticks the head unit mounted (usb.js: /proc/mounts, /media/<label>), their folders and the video files
  *         in them (MKV, MP4, MOV, AVI, WebM, MPG, TS, WMV, FLV, 3GP, OGV ...): a film tapped (or opened with the
  *         controller) plays; one played before shows how far, and starts there again (Settings: Resume).
- * Player  the film as large as the screen under the header allows. Its controls lie over its bottom and go away 3 s
+ * Player  the film as large as the screen allows. Its controls lie over its bottom, the header over its top; all go away 3 s
  *         after the last touch while it plays (a tap or a turn of the controller brings them back, a tap on the
  *         picture sends them off): play / pause, 30 s back and on, the film before and after in its folder, the
  *         seek bar (tap or drag), the speed (0.5x to 1.5x), the sound track, subtitles, volume.
@@ -522,17 +522,28 @@ mgu.run({
             return { x: W - right, y, w: 2 * right - W, h: (pl.h - ctx.display.barH() - oy) / k - y };
         }
 
-        /** The film as large as the screen under the header allows, the controls (while up) over its bottom. */
+        /** The whole screen in drawing px, the header's strip and the HMI's back arrow column too. */
+        function screenRect(cv) {
+            const st = stage(cv), pl = cv.place;
+            if (!pl || !pl.full) return st;
+            const k = pl.scale, y = st.y - ctx.display.headH() / k;
+            return { x: -pl.ox / k, y, w: pl.w / k, h: pl.h / k };
+        }
+
+        /** The film as large as the screen allows, the header and the controls (while up) over it. */
         function drawPlayer(cv, t) {
             const st = stage(cv), end = st.y + st.h;
+            // the film has the whole screen, the header and the controls over it while they are up: it stays where it is
+            // when they come and go. (Where the HMI's buttons are the controls: the page under the header)
+            const all = own ? screenRect(cv) : st;
             const pl = player, v = pl && pl.video;
             const state = pl ? pl.state : 'idle';
             const ready = !!(pl && pl.info);
             const canVideo = ctx.video.ready(), moving = hidesPicture();
             const A = v ? v.dw / v.dh : 16 / 9;
-            const vw = Math.min(st.w, st.h * A), vh = vw / A, cx = st.x + st.w / 2, cy = st.y + st.h / 2;
+            const vw = Math.min(all.w, all.h * A), vh = vw / A, cx = all.x + all.w / 2, cy = st.y + st.h / 2, vy = all.y + all.h / 2;
             const shows = ready && v && canVideo && !moving && state !== 'probing';
-            if (shows) cv.video(VID, cx - vw / 2, cy - vh / 2, vw, vh, 0);
+            if (shows) cv.video(VID, cx - vw / 2, vy - vh / 2, vw, vh, 0);
             const centre = (a, b) => {
                 cv.text(a, cx, cy + (b ? -6 : 10), 28, t.text, { align: 'center', font: 'bold' });
                 if (b) cv.text(fit(cv, b, 20, st.w - 120, LIT), cx, cy + 30, 20, t.dim, { literal: true, align: 'center' });
@@ -547,18 +558,21 @@ mgu.run({
             else if (!v) { icon(cv, 'film', cx, cy - 20, 30, withAlpha(t.text, 0.4)); cv.text('Sound only', cx, cy + 40, 22, t.dim, { align: 'center' }); }
 
             const controls = osd && !!(pl && pl.file);
+            // the controls away: the header, the HMI's back arrow and its status icons too (display.js)
+            const bare = own && !osd && shows;
+            cv.bare = bare;
             // what is wrong, if anything: a line over the controls
             const note = ready ? (lost && state === 'paused' ? 'The car plays another source: Play takes the speakers back' : '') || (soundWords(pl.soundNote) || (state === 'playing' && pl.late > 0.5 ? 'The decoder cannot keep up: ' + (Number(settings.get('speed')) > 1 ? 'a lower speed or ' : '') + 'a smaller picture size or frame rate helps (Settings)' : '')) : '';
             const notes = controls && note ? wrap(cv, note, 18, st.w - 56, LIT, 2) : [];
             const top = controls ? end - (own ? 148 : 110) - notes.length * 24 : end;
-            area = { x: st.x, y: st.y, w: st.w, h: top - st.y };
+            area = bare ? all : { x: all.x, y: st.y, w: all.w, h: top - st.y };
             bar = null; sign = null;
 
             // subtitles at the picture's bottom, over the controls while they are up
             const sub = ready && !moving ? pl.subtitle() : null;
             if (sub && sub.length) {
                 const size = G.clamp(vh * 0.062, 18, 34), room = Math.max(vw, Math.min(st.w, 1000)) - 40;
-                const low = Math.min(cy + vh / 2 - 16, top - 14);
+                const low = Math.min(vy + vh / 2 - 16, (bare ? all.y + all.h : top) - 14);
                 sub.forEach((line, i) => {
                     const s = fit(cv, line, size, room, LIT);
                     const ly = low - (sub.length - 1 - i) * size * 1.3;
@@ -569,7 +583,7 @@ mgu.run({
             }
 
             if (controls) {
-                cv.gradientRect(st.x, top - 44, st.w, end - top + 44, [[0, '#00000000'], [0.3, '#000000c8'], [1, '#000000f0']]);
+                cv.gradientRect(all.x, top - 44, all.w, end - top + 44, [[0, '#00000000'], [0.3, '#000000c8'], [1, '#000000f0']]);
                 const x0 = st.x + 28, x1 = st.x + st.w - 28;
                 notes.forEach((l, i) => cv.text(l, x0, top + 20 + i * 24, 18, t.warn, LIT));
                 // the film's name; its size, codec and sound

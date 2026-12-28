@@ -24,6 +24,10 @@
  *             page content is scaled up into everything in between.
  *   standard  the HMI's own title and bar; the renderer covers only the app's image area.
  *
+ * A frame with r.bare = true (a film playing), where the kit runs the screen, gets none of that: no header, and the
+ * HMI's back arrow and status icons covered too. All touch is the app's then, so nothing hidden can be pressed; the app
+ * brings the header back (a frame without bare) on a touch or a turn. A sheet always has the header.
+ *
  * Tabs: on a renderer that routes touch (mgu-render), the app's header and page are claimed and
  * a tap on a tab calls the app's ctx.onTab(i); the back column and the HMI's status icons still
  * go to the HMI.
@@ -580,6 +584,8 @@ class Display {
         // the header as far as the HMI's status corner shows through it (iDrive 7); iDrive 8 has none in the
         // app's area: the whole row is the app's, as a tap there must not count as the HMI's (mgu-render closes)
         const he = HMI.status.h ? this.headEnd : W;
+        // a bare frame hides the HMI's back arrow and status icons: a tap there must not reach them
+        if (this.bareShown && this.own()) { this.gpu.claim([{ x: 0, y: 0, w: W, h: pl.h }].map(logical)); return; }
         if (this.own()) {
             // header (tabs), page and the slim bar: the back column and the status corner stay the HMI's
             this.gpu.claim([{ x: hx, y: 0, w: he - hx, h: this.headH() }, { x: hx, y: this.headH(), w: W - hx, h: pl.h - this.headH() }].map(logical));
@@ -743,6 +749,7 @@ class Display {
         if (!r) { r = new Recorder(w, h, { textScale: scale }); this.recorders.set(key, r); }
         r.reset();
         r.tabRects = null;
+        r.bare = false;
         // full-screen layout: G.frame hands its tabs to the header instead of drawing them
         r.chrome = this.active() && this.place.full && this.screen.chrome !== false ? { tabs: null } : null;
         // where the frame lands on screen (apps that draw some parts in screen pixels, r.xf)
@@ -767,7 +774,7 @@ class Display {
             if (r.chrome) this.saved = Object.assign({}, this.saved || {}, {
                 name, softImage, w: r.w, h: r.h, textScale: r.textScale, words: new Uint32Array(r.words()),
                 atlases: new Set(r.atlases), ramps: new Set(r.ramps), layersUsed: new Set(r.layersUsed || []), images: new Set(r.images || []), tabs: r.chrome.tabs,
-                reaches: r.extraUsed,
+                reaches: r.extraUsed, bare: r.bare,
             });
             return Promise.resolve();
         }
@@ -787,7 +794,7 @@ class Display {
                 this.app = {
                     name, softImage, w: r.w, h: r.h, textScale: r.textScale, words: new Uint32Array(r.words()),
                     atlases: new Set(r.atlases), ramps: new Set(r.ramps), layersUsed: new Set(r.layersUsed || []), images: new Set(r.images || []), tabs: r.chrome.tabs,
-                    reaches: r.extraUsed,
+                    reaches: r.extraUsed, bare: r.bare,
                 };
                 out = this._compose();
             } else { this.app = null; this._reach(r.extraUsed); }
@@ -838,6 +845,7 @@ class Display {
         if (a.images) a.images.forEach((x) => o.images.add(x));
         if (a.layersUsed.size) { o.layersUsed = o.layersUsed || new Set(); a.layersUsed.forEach((x) => o.layersUsed.add(x)); }
         o.chrome = { tabs: a.tabs };
+        o.bare = !!a.bare;
         this._reach(a.reaches);             // (before _drawChrome: its focus marks follow the page)
         this._drawChrome(o);
         return o;
@@ -859,10 +867,10 @@ class Display {
     _repaint() {
         this.lastWords = null;
         if (!this.app || !this.active() || !this.place.full) return;
-        const oy = this.place.oy;
+        const oy = this.place.oy, bare = this.bareShown;
         try { this._send(this.app.name, this._compose(), this.app.softImage, true); } catch (e) { this.log.warn('display: repaint ' + e); }
-        // the page moved (a sheet closed over a centred page): its claims and tabs follow it
-        if (this.place.oy !== oy && this.chromeRec) this._claimTabs(this.chromeRec.tabRects, null);
+        // the page moved (a sheet closed over a centred page) or its header came or went: its claims and tabs follow it
+        if ((this.place.oy !== oy || this.bareShown !== bare) && this.chromeRec) this._claimTabs(this.chromeRec.tabRects, null);
     }
 
     /** Remember the last frame: resent as keepalive, or drawn in software when the GPU goes. */
@@ -916,6 +924,9 @@ class Display {
         const pl = this.place, t = this.theme(), W = pl.w, H = pl.h;
         const c = this.chromeRec || (this.chromeRec = new Recorder(W, H));
         c.reset();
+        // a bare frame: the app's picture alone, over the HMI's back arrow and status icons too
+        this.bareShown = !!r.bare && !this.sheet && this.own();
+        if (this.bareShown) { c.tabRects = []; drawCredit(c, W - 18, FULL.headH + 17); r.xf(1, 0, 0).append(c).xf(); return; }
         const tb = this.own() ? this._tabList() : r.chrome.tabs || { tabs: [], sel: -1, badges: [] };
         // compact header in the HMI strip's own black, only as wide as its name, tabs and badges:
         // right of it the HMI's strip shows through (radio station, phone signal, status icons)

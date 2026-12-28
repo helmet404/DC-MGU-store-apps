@@ -8,9 +8,10 @@ By helmet404. A film player for the head unit: plug a USB stick into the car and
   films, with each film's size and how far you got (a line under it, a check when you saw it to the end).
   More than one stick: a list of sticks first. Hidden and system folders are left out; up to 3000 entries
   per folder.
-- **Player**: the picture on the whole screen under the header, its aspect kept. The controls lie over its
-  bottom and go away 3 s after the last touch while the film plays: a tap on the screen or a turn of the
-  controller brings them back (and does nothing else), a tap on the picture sends them off. They are the time,
+- **Player**: the picture on the whole screen, its aspect kept. The controls lie over its bottom, the top bar (tabs,
+  the car's status icons) over its top. 3 s after the last touch while the film plays all of it goes away, the back
+  arrow on the left too: only the film is left. A tap on the screen or a turn of the controller brings everything back
+  (and does nothing else), a tap on the picture sends it off. The controls are the time,
   a seek bar (tap or drag), previous / back 30 s / play-pause / on 30 s / next, the speed, the sound track and subtitles
   where the film has a choice (each button goes to the next one), and the volume (0 to 200 %), with the film's
   name, size, codec and frame rate. Paused, they stay until the picture is tapped.
@@ -23,6 +24,10 @@ By helmet404. A film player for the head unit: plug a USB stick into the car and
   passengers. **The centre screen is in the driver's view, and many countries forbid video there while the car
   moves: whoever drives is responsible.** *Settings: While driving* changes it: *Sound only* hides the picture, *Pause*
   stops the film until the car stands. A choice made there before 1.2.0 stays as it was.
+- While the top bar and the back arrow are hidden, a tap where they were only brings them back. On iDrive 7 the renderer
+  has to let apps take touch on the whole screen (`touch_area` 0,0,1920,720): the Store's `mgu-render` does from 0.6.25,
+  `idrive7-renderd` 2.1.19 with the Store tool *Full-width touch* (`mgu-render-id7-touch`, in RideTube's repository).
+  Without it the leftmost 84 px stay the HMI's: a tap there still goes back or home, and the film resumes where it was.
 - Without touch routing, the HMI's buttons under the screen are the controls: Play / Pause, Back 30 s,
   On 30 s and Next film on the Player page (each shows the time and seek bar for 3 s); Open, Previous, Next
   and Folder up on the Files page.
