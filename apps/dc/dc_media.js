@@ -14,6 +14,8 @@
  * The parts of a new song arrive one by one: a change of song counts once it has stood for a moment (SETTLE_MS), so no
  * half-made pair is shown. Plain Node 8, no I/O.
  */
+const { mono } = require('./kit/clock');
+
 const TYPES = { 1: 'ARTIST', 2: 'ALBUM', 3: 'TITLE' };
 const KEYS = { 3: 'TITLE', 5: 'ARTIST', 7: 'ALBUM', 16: 'COVER_FILE', 17: 'COVER_FILE' };
 const SETTLE_MS = 300, UNSURE_MS = 1500, GONE_MS = 1500;
@@ -31,12 +33,12 @@ const same = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 /** A line that is only a frequency: '97.3 FM', 'FM 97.3', '1010 kHz'. */
 const isFrequency = (s) => /\d/.test(s) && /^(fm|am|dab)?\s*\d{2,4}([.,]\d{1,2})?\s*(mhz|khz|fm|am)?$/i.test(s) && !/^\d+$/.test(s);
 
-/** elapsed and total in seconds, or null. A total over three hours is in ms. */
+/** elapsed and total in seconds, or null. A total over twelve hours is in ms. */
 function times(v) {
     if (!v || typeof v !== 'object' || v.hasProgress === false) return null;
     const e = Number(v.elapsed), t = Number(v.total);
     if (!isFinite(e) || !isFinite(t) || t <= 0 || e < 0) return null;
-    const k = t > 10800 ? 1000 : 1;
+    const k = t > 43200 ? 1000 : 1;
     return { e: Math.min(e, t) / k, t: t / k };
 }
 
@@ -118,7 +120,7 @@ class Media {
 
     feed(kind, v) {
         if (v === undefined || v === null) return;
-        const t = Date.now(), P = this.phone;
+        const t = mono(), P = this.phone;
         if (typeof v === 'object' && v.sink !== undefined && v.sink !== 0 && v.sink !== 'FRONT') return;
         if (kind === 'meta') {
             this.meta = v;
@@ -147,7 +149,7 @@ class Media {
     /** The phone's player is gone (the phone disconnected). */
     phoneGone() {
         const P = this.phone;
-        P.title = P.artist = P.album = P.file = ''; P.playing = null; P.stateAt = Date.now();
+        P.title = P.artist = P.album = P.file = ''; P.playing = null; P.stateAt = mono();
         this.phoneTime.t = 0;
     }
 
@@ -187,7 +189,7 @@ class Media {
     /** What plays now: { title, artist, album, radio, elapsed, total } (seconds; elapsed null, total 0: unknown), or null when
      *  nothing does or it has been paused for a moment. */
     now() {
-        const t = Date.now();
+        const t = mono();
         this._settle(t);
         const s = this.song;
         if (!s) { this.stillAt = 0; this.wasOn = false; return null; }

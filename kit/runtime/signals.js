@@ -49,9 +49,16 @@ function loadConfig(iface) {
  * show up without waiting for the next change.
  * opts.pollMs: also re-read those fields that often while the provider is available - for
  * fields a car may not notify (BMW's x_call only ever reads TPMS, it never subscribes).
+ * opts.onAvailable(bool): the provider came or went.
+ * res.refresh(): read those fields again now (the ones with a getter).
  */
 async function watch(iface, instance, handlers, log, opts) {
-    const res = { iface, available: false, proxy: null, error: null, shutdown: () => Promise.resolve() };
+    const res = { iface, available: false, proxy: null, error: null, shutdown: () => Promise.resolve(), refresh: () => {} };
+    const up = (a) => {
+        const was = res.available;
+        res.available = a;
+        if (a !== was && opts && opts.onAvailable) try { opts.onAvailable(a); } catch (e) { if (log) log.warn(iface + ': ' + e); }
+    };
     if (!someip) { res.error = 'someip native module not available'; return res; }
     try {
         const cfg = loadConfig(iface);
@@ -64,8 +71,9 @@ async function watch(iface, instance, handlers, log, opts) {
                 p.getValue(f, 3000).then((v) => handlers[f](v)).catch(() => {});
             }
         });
+        res.refresh = () => { if (res.available) setImmediate(fetchAll); };
         await nativeTick(() => {
-            try { return p.subscribeToAvailability((a) => { res.available = !!a; if (a) setImmediate(fetchAll); }); } catch (e) { return null; /* older binding */ }
+            try { return p.subscribeToAvailability((a) => { up(!!a); if (a) setImmediate(fetchAll); }); } catch (e) { return null; /* older binding */ }
         });
         for (const f of fields) {
             try {
@@ -74,8 +82,8 @@ async function watch(iface, instance, handlers, log, opts) {
                 if (log) log.warn('subscribe ' + iface + '.' + f + ': ' + e);
             }
         }
-        if (p.isAvailable && p.isAvailable()) { res.available = true; fetchAll(); }
-        if (opts && opts.pollMs) setInterval(() => { if (res.available) setImmediate(fetchAll); }, opts.pollMs);
+        if (p.isAvailable && p.isAvailable()) { up(true); fetchAll(); }
+        if (opts && opts.pollMs) setInterval(res.refresh, opts.pollMs);
     } catch (e) {
         res.error = String(e);
         if (log) log.warn('signals ' + iface + ': ' + e);

@@ -262,9 +262,13 @@ function cruiseIcon(s, x, y, w, h, limiter, c) {
     }
 }
 
+/** Letters that no accent rule takes apart. */
+const PLAIN = { 'Ø': 'O', 'ø': 'o', 'ß': 'ss', 'Æ': 'AE', 'æ': 'ae', 'Œ': 'OE', 'œ': 'oe', 'Ł': 'L', 'ł': 'l', 'Đ': 'D', 'đ': 'd', 'Ð': 'D', 'ð': 'd',
+    'Þ': 'Th', 'þ': 'th', 'ı': 'i', '×': 'x', '‐': '-', '‑': '-', '−': '-', '′': "'", '″': '"' };
+
 /** A song's text for the baked fonts: accents dropped, curly quotes and dashes made plain, anything else left out. */
 function ascii(v) {
-    let t = String(v === undefined || v === null ? '' : v);
+    let t = String(v === undefined || v === null ? '' : v).replace(/[^\x00-\x7f]/g, (c) => PLAIN[c] || c);
     try { t = t.normalize('NFD'); } catch (e) { /* no ICU: keep it */ }
     return t.replace(/[̀-ͯ]/g, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
         .replace(/[–—]/g, '-').replace(/…/g, '...').replace(/[^\x20-\x7e]/g, '').replace(/\s+/g, ' ').trim();

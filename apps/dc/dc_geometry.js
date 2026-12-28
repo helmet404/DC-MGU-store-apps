@@ -76,7 +76,7 @@ GAUGES.split = 506;   // the line between the two rows
  *  the bottom line; segments lean with the block. */
 GAUGES.rows = [
     { textY: 436, textH: 36, barY0: 476, barY1: 490, l: 1560, r: 1846 },
-    { textY: 514, textH: 36, barY0: 554, barY1: 568, l: 1512, r: 1846 },
+    { textY: 514, textH: 36, barY0: 554, barY1: 568, l: 1512, r: 1826 },          // clear of the panel's cut corner
 ];
 /** The three-row view (boost, torque, power): thinner bars, the lines between the rows at split3. */
 GAUGES.rows3 = [
@@ -91,7 +91,7 @@ GAUGES.gap = 6;
 GAUGES.layer = { x: 1480, y: 460, w: 376, h: 116 };
 
 /** The speed's number, its unit right of it on the same baseline, the pair centred on cx: under the warning-light box. */
-const SPEED = { cx: 1648, y: 296, h: 112, gap: 10 };
+const SPEED = { cx: 1648, y: 296, h: 116, gap: 10 };
 
 /** The drive mode badge at the map's bottom left, above the now playing card (its slanted left foot lines up with the
  *  card's left edge): a long hexagon, blue on the left fading to red on the right. */
@@ -133,9 +133,9 @@ BOTTOM.sep1 = 391;
 BOTTOM.fuelE = 402;
 BOTTOM.fuel = { l: 424, r: 548, y0: 678, y1: 692, segs: 8 }; // F ends by 580, clear of BMW's seat-belt light (587)
 BOTTOM.fuelF = 557;
-BOTTOM.car = { cx: 922, cy: 685, len: 120, wid: 46 };       // the car seen from above, nose to the right
+BOTTOM.car = { cx: 886, cy: 685, len: 120, wid: 46 };       // the car seen from above, nose to the right
 /** A plug-in hybrid's battery (330e): the charge and the electric range, between the car and BMW's strip. */
-BOTTOM.batt = { x: 996, iconW: 30, iconY: 674, iconH: 22, text: 1031, w: 180 };   // ends at 1211, before BMW's strip
+BOTTOM.batt = { x: 960, iconW: 30, iconY: 674, iconH: 22, text: 995, w: 216 };   // '100%  50 km' fits; ends at 1211, before BMW's strip
 BOTTOM.coolIcon = { x: 1560, y: 664, w: 40, h: 40 };
 BOTTOM.cool = { x: 1612, w: 96 };
 BOTTOM.sep2 = 1772;

@@ -9,10 +9,8 @@
  *   - KombiIF statusRangeTankStatus: fuel litres (255 none) and range km (4095 none);
  *   - TPMS statusTyrePressure, polled every 10 s (the car never notifies it): 0.1 x the car's own pressure unit, read with
  *     Vehicle statusNewCurrentUnitsStatusExt (a car set to psi sends 32 psi as 320);
- *   - the target pressures iDrive's tyre pressure menu shows: no public source names the field, so the app looks for it on
- *     the car. It reads the car's own description of the TPMS service (kit/signals.js loadConfig) for names with a target
- *     word and "pressure" in them, logs them, watches those fields, and takes per tyre (or per axle) values from them or
- *     from statusTyrePressure's own members (see tyreTargets below);
+ *   - TPMS statusTargetTyrePressure, polled with it: the target pressures iDrive's tyre pressure menu shows, in the same unit
+ *     (as BMW's own x_call app reads them);
  *   - EnvironmentalInformation ExteriorTemperature: raw x 0.5 - 40 °C, 255 none;
  *   - FES statusSwitchDriveDynamicSport2.displayBoostPressure (0.01 bar, 255 none) and statusFESVehicleDynamicSwitchHMI
  *     (the drive mode); MDrive for M cars, whose FES stays on Comfort (their mode comes from M Setup's engine mode);
@@ -31,13 +29,16 @@
  *     are up the electric motor's own torque and speed (EME 0x1A, DEA7) or, without them, the battery's voltage and current
  *     (DD68, DD69).
  *     Each is asked only while the theme shows it.
- * The electric range: the charge times the km per % learnt from this car's own driving with the engine off, Electric or Hybrid mode (evrange2.json).
+ * The electric range: the charge times the km per % learnt from this car's own driving with the engine off, Electric or Hybrid mode (evrange3.json).
+ * A reading whose provider has gone is no reading (kit/car.js: "$gone" below). Ages are measured with a clock that only goes
+ * forward (kit/clock.js): the head unit's own can be set back.
  *
  * Plain Node 8 (the car's 8.16.2): no object spread, no optional chaining.
  */
 const fs = require('fs');
 const path = require('path');
 const Car = require('./kit/car');
+const { mono } = require('./kit/clock');
 const { BcButton, LIGHT_IF } = require('./bc_button');
 const VehicleState = require('./vehicle_state');
 const { LimitSign, IFACE: LIMIT_IF, EVENT: LIMIT_EVENT } = require('./dc_sign');
@@ -54,51 +55,11 @@ const unitName = (map, v) => map[v] || (Object.keys(map).map((k) => map[k]).inde
 const MEDIA_IF = 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState';
 const PLAYER_IF = 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer';
 const TPMS_IF = 'de.bmw.infotainment.vehicle.TPMS';
-
-/* The target pressure: a name with a target word and "pressure" in it, never a reading ("actual"). */
-const TARGET_RE = /target|nominal|setpoint|soll|recommend|reference|desired|specified/i;
-const isTargetName = (k) => TARGET_RE.test(k) && /press/i.test(k) && !/actual/i.test(k);
-/** Which tyres a member name is about: one corner, an axle (both its tyres), or none. */
-function cornersOf(k) {
-    const m = /(FL|FR|RL|RR)H?$|(FL|FR|RL|RR)(?=[A-Z_]|$)/.exec(k);
-    if (m) return [m[1] || m[2]];
-    if (/front\s*left/i.test(k)) return ['FL'];
-    if (/front\s*right/i.test(k)) return ['FR'];
-    if (/rear\s*left/i.test(k)) return ['RL'];
-    if (/rear\s*right/i.test(k)) return ['RR'];
-    if (/front|VA\b|Vorderachse/i.test(k)) return ['FL', 'FR'];
-    if (/rear|HA\b|Hinterachse/i.test(k)) return ['RL', 'RR'];
-    return [];
-}
-/** Every target pressure in a TPMS value (members a few levels deep): { FL: raw, ... }. Pure. */
-function tyreTargets(v, out, depth, targetCtx) {
-    out = out || {};
-    if (!v || typeof v !== 'object' || (depth || 0) > 3) return out;
-    Object.keys(v).forEach((k) => {
-        const x = v[k], t = targetCtx || isTargetName(k);
-        if (isNum(x) && t && !/actual/i.test(k)) cornersOf(k).forEach((c) => { out[c] = x; });
-        else if (x && typeof x === 'object') tyreTargets(x, out, (depth || 0) + 1, t);
-    });
-    return out;
-}
-/** Target-pressure names in the car's description of the TPMS service (any JSON shape), or [] when it can't be read. */
-function targetNames(log) {
-    let cfg = null;
-    try { cfg = require('./kit/signals').loadConfig(TPMS_IF); } catch (e) { log.info('tyre targets: no TPMS description here (' + e.message + ')'); return []; }
-    const names = new Set();
-    const walk = (o, d) => {
-        if (d > 12 || o === null || o === undefined) return;
-        if (typeof o === 'string') { if (/^[A-Za-z][A-Za-z0-9_]{3,80}$/.test(o) && isTargetName(o)) names.add(o); return; }
-        if (typeof o !== 'object') return;
-        Object.keys(o).forEach((k) => { if (isTargetName(k)) names.add(k); walk(o[k], d + 1); });
-    };
-    walk(cfg, 0);
-    const out = Array.from(names);
-    log.info('tyre targets: the TPMS description names ' + (out.length ? out.join(', ') : 'no target pressure'));
-    return out;
-}
+const DDS_IF = 'de.bmw.infotainment.displaydataserver.DisplayDataServer';
 
 const FRESH_MS = 3000;                                    // a boost reading older than this is not used
+const FES_QUIET_MS = 2000;                                // the sport display's boost quiet this long: the engine unit is asked
+const CRUISE_REREAD_MS = 2000, CRUISE_STALE_MS = 5000;    // the display record while driving: quiet this long, read again; then no reading
 const HV_SOC = { ecu: 0x07, did: 'DDBC', bytes: 2, at: 0, factor: 0.1, offset: 0, min: 0, max: 100, timeoutMs: 1000 };
 /* The battery's voltage and current: BMW's HV_SPANNUNG_BERECHNET and HV_STROM (OVMS's BMW i3 module, and the eDrive app on an
  * X5 45e): 1/100 V, and 1/100 A signed, negative while the battery gives power. */
@@ -107,15 +68,22 @@ const HV_AMP = { ecu: 0x07, did: 'DD69', bytes: 4, at: 0, factor: 0.01, offset: 
 /* The electric motor's own unit: BMW's AE_ELEKTRISCHE_MASCHINE, as OVMS decodes it on the i3: speed (x 0.5 - 5000 rpm), torque
  * now (signed, x 0.5 Nm), torque asked for, mode. Not seen on a 330e yet: checked against the battery's power (_motorCheck). */
 const MOTOR = { ecu: 0x1A, did: 0xDEA7, timeoutMs: 500 };
-const HVP_EVERY_MS = 250, HVP_RETRY_MS = 30000, HVP_STALE_MS = 2500, VOLT_EVERY_MS = 5000, MOTOR_RETRY_MS = 60000, CHECK_EVERY_MS = 5000;
+const HVP_EVERY_MS = 250, HVP_RETRY_MS = 30000, HVP_STALE_MS = 2500, VOLT_EVERY_MS = 5000, MOTOR_RETRY_MS = 60000, CHECK_EVERY_MS = 5000,
+    HVP_AGAIN_MS = 5000, CHECK_MIN_KW = 20;
 const FUEL_OBD = { obd: '2F', bytes: 1, at: 0, factor: 100 / 255, offset: 0, min: 0, max: 100, timeoutMs: 1000 };
 const HV_EVERY_MS = 5000, HV_PROBE_MS = 60000, HV_STALE_MS = 20000;
 const FUEL_EVERY_MS = 10000, FUEL_RETRY_MS = 300000, FUEL_STALE_MS = 60000;
 const OILP_EVERY_MS = 500, OILP_RETRY_MS = 30000, OILP_STALE_MS = 10000;
-// the electric range until 3 % of charge has been driven on electric power: about 35 km (22 mi) on a full charge, what a
-// 330e's 12 kWh battery gives in real driving (its owner, Dec 28 2026; 31 mi is the most it ever does). Then the km per %
-// learnt from this car's own electric driving (_evLearn), kept within 20..55 km (12..34 mi) on a full charge
-const EV_KM_PER_PCT = 0.354, EV_MIN_PCT = 3, EV_KEEP_KM = 150, EV_MIN_KM_PER_PCT = 0.2, EV_MAX_KM_PER_PCT = 0.55;
+// the electric range starts at about 35 km (22 mi) on a full charge, what a 330e's 12 kWh battery gives in real driving (its
+// owner, Dec 28 2026), and moves to the km per % learnt from this car's own electric driving (_evLearn) as that adds up: the
+// start counts as EV_START_PCT % already driven. Kept within 20..49.9 km (12..31 mi) on a full charge: 31 mi is the most this
+// car ever does (its owner)
+const EV_KM_PER_PCT = 0.354, EV_START_PCT = 20, EV_KEEP_KM = 150, EV_MIN_KM_PER_PCT = 0.2, EV_MAX_KM_PER_PCT = 0.499;
+// a 330e's motion as battery charge: % per (km/h)^2, 0.5 x 1950 kg, about 65 % of it from and to the battery, 0.104 kWh per %
+const EV_MOTION = 0.000131;
+const EV_PAIR_MS = 15000, EV_STOP_MS = 180000;            // the longest gap between two readings; the longest stop that is still driving
+const EV_JUMP_PCT = 3;                                    // more than this between two readings is the battery's estimate jumping, not driving (80 kW for 5 s is 1 %)
+const EV_LOW_PCT = 2, EV_HIGH_PCT = 99.5;                 // outside these the shown charge can stand still while the real one doesn't
 
 /**
  * FES's drive mode (names or wire numbers) as what the badge says, or null for none or a value not known. The 330e's
@@ -174,6 +142,7 @@ const LDM_SYM_NUM = { LDM_SYM_NONE: 0, LDM_SYM_DCC: 1, LDM_SYM_DCC_ASSIST: 2, LD
     LDM_SYM_HDC: 6, LDM_SYM_SLD: 7, LDM_SYM_SLD_ASSIST: 8, LDM_SYM_SLD_AUTO: 9, LDM_SYM_SLD_FLASH_OFF: 10, LDM_SYM_SLD_ASSIST_FLASH_OFF: 11,
     LDM_SYM_SLD_AUTO_FLASH_OFF: 12, LDM_SYM_EDP: 13, LDM_SYM_STA: 16, LDM_SYM_ASSIST: 35, LDM_SYM_ASSIST_ASSIST: 36, LDM_SYM_ASSIST_AUTO: 37,
     LDM_ASSIST_PLUS: 67, LDM_ASSIST_PLUS_ASSIST: 68, LDM_ASSIST_PLUS_AUTO: 69 };
+const LDM_COLOURS = ['LDM_OFF', 'LDM_ACTIVE', 'LDM_UEBERTRETEN', 'LDM_STANDBY', 'LDM_CRITICAL', 'LDM_BRAKE_ONLY'];     // by number
 const LDM_LOOK = { LDM_ACTIVE: 'active', LDM_STANDBY: 'standby', LDM_BRAKE_ONLY: 'standby', LDM_UEBERTRETEN: 'override', LDM_PASSOVER: 'override',
     LDM_CRITICAL: 'critical' };
 const CRUISE_NONE = 65535;
@@ -184,8 +153,8 @@ function cruiseOf(r) {
     const symRaw = r.ldmSym, sym = typeof symRaw === 'number' ? symRaw : LDM_SYM_NUM[String(symRaw)];
     const kind = sym === 1 || sym === 2 ? 'cruise' : (sym >= 3 && sym <= 5) || (sym >= 35 && sym <= 37) || (sym >= 67 && sym <= 69) ? 'acc'
         : sym >= 7 && sym <= 12 ? 'limiter' : null;
-    const colRaw = r.ldmSymColor;
-    const look = typeof colRaw === 'number' ? (colRaw === 0 ? null : 'active') : LDM_LOOK[String(colRaw)] || null;
+    const col = typeof r.ldmSymColor === 'number' ? LDM_COLOURS[r.ldmSymColor] : String(r.ldmSymColor);
+    const look = LDM_LOOK[col] || null;
     if (!kind || !look) return null;
     const sp = Number(r.cruiseCtrlSpeedHUD);
     const set = isFinite(sp) && sp !== CRUISE_NONE && sp > 0 && sp < 400 ? Math.round(sp) : null;
@@ -239,9 +208,9 @@ class DcData {
         this.cfg = (ctx.spec && ctx.spec.config) || {};
         this.hooks = hooks || {};
         this.fuelL = null; this.rangeKm = null; this.fuelPct = null; this.fuelPctAt = 0;
-        this.tyreRaw = {}; this.tyreTargetRaw = {}; this.tyreKeysLogged = false; this.carUnits = { press: null, temp: null, speed: null, psiSeen: false };
+        this.tyreRaw = {}; this.tyreTargetRaw = {}; this.carUnits = { press: null, temp: null, speed: null, psiSeen: false };
         this.ambient = null;
-        this.boostFes = null; this.boostFesAt = 0; this.boostDme = null; this.boostDmeAt = 0;
+        this.boostFes = null; this.boostFesAt = -1e9; this.boostDme = null; this.boostDmeAt = -1e9;
         this.oilP = null; this.oilPAt = 0;
         this.hvSoc = null; this.hvSocAt = 0; this.hvSeen = false;
         this.hvVolt = null; this.battKw = null; this.battKwAt = 0; this.motorLogAt = 0; this.motorLogged = 0;
@@ -251,13 +220,13 @@ class DcData {
         this.covers = new Covers(this.log);
         this.media = new Media(this.log, (song) => this.covers.set(song));
         this.playerWas = false;
-        this.cruise = null; this.cruiseKey = ''; this.cruiseLogged = 0; this.cruiseRawLogged = 0;
-        this.wants = { boost: false, oilP: false, hv: false, power: false };   // what the theme shows now (dc_cluster.js sets it)
-        // evrange2.json: 1.1.x's evrange.json learnt far too many km per % (see _evLearn), so it is not read
-        this.evFile = path.join(ctx.dataDir || '.', 'evrange2.json');
-        this.ev = { km: 0, pct: 0 };
-        try { const e = JSON.parse(fs.readFileSync(this.evFile, 'utf8')); if (isNum(e.km) && isNum(e.pct)) this.ev = e; } catch (e) { /* none yet */ }
-        this.evLast = null;
+        this.cruise = null; this.cruiseAt = 0; this.cruiseRawLogged = 0;
+        this.wants = { boost: false, oilP: false, power: false };   // what the theme shows now (dc_cluster.js sets it)
+        // evrange3.json: what 1.1.x (evrange.json) and 1.2 (evrange2.json) learnt was too far (see _evLearn), so it is not read
+        this.evFile = path.join(ctx.dataDir || '.', 'evrange3.json');
+        this.ev = { km: EV_KM_PER_PCT * EV_START_PCT, pct: EV_START_PCT };
+        try { const e = JSON.parse(fs.readFileSync(this.evFile, 'utf8')); if (e.km > 0 && e.pct > 0 && isNum(e.km) && isNum(e.pct)) this.ev = { km: e.km, pct: e.pct }; } catch (e) { /* none yet */ }
+        this.evLast = null; this.evRan = false; this.evMovedAt = -1e9;
 
         this.limit = new LimitSign(this.log);
         this.bc = new BcButton(() => { if (this.hooks.onBc) this.hooks.onBc(); });
@@ -266,6 +235,7 @@ class DcData {
         const extra = {
             'de.bmw.infrastructure.VehicleCondition': { VehicleCondition: (v) => this.vstate.feed(v) },
             'de.bmw.infotainment.KombiIF': {
+                $gone: () => { this.fuelL = null; this.rangeKm = null; },
                 statusRangeTankStatus: (v) => {
                     const fl = v && v.fluidLevelFuelTank, r = v && v.range;
                     this.fuelL = isNum(fl) && fl >= 0 && fl < 255 ? fl : null;
@@ -274,14 +244,9 @@ class DcData {
             },
             [TPMS_IF]: {
                 $pollMs: 10000,
-                statusTyrePressure: (v) => {
-                    CORNERS.forEach((k) => { this.tyreRaw[k] = v && v['actualValuePressureTyre' + k + 'H']; });
-                    if (!this.tyreKeysLogged && v && typeof v === 'object') {
-                        this.tyreKeysLogged = true;
-                        this.log.info('tyre pressure members: ' + String(JSON.stringify(v)).slice(0, 400));
-                    }
-                    this._tyreTargets('statusTyrePressure', v);
-                },
+                $gone: () => { this.tyreRaw = {}; },
+                statusTyrePressure: (v) => { CORNERS.forEach((k) => { this.tyreRaw[k] = v && v['actualValuePressureTyre' + k + 'H']; }); },
+                statusTargetTyrePressure: (v) => this._tyreTargets(v),
             },
             'de.bmw.infotainment.vehicle.Vehicle': {
                 statusNewCurrentUnitsStatusExt: (v) => {
@@ -303,13 +268,15 @@ class DcData {
                 dataDisplayGearbox: (v) => { this.program = PROGRAMS[v && v.displayProgramGearbox] || null; },
             },
             'de.bmw.infrastructure.EnvironmentalInformation': {
+                $gone: () => { this.ambient = null; },
                 ExteriorTemperature: (v) => { const t = v && v.temperatureExterior; this.ambient = isNum(t) && t !== 255 ? t * 0.5 - 40 : null; },
             },
             'de.bmw.infotainment.drivingexcitement.FES': {
+                $gone: () => { this.boostFes = null; },
                 statusSwitchDriveDynamicSport2: (v) => {
                     const raw = v && v.displayBoostPressure;
-                    if (!isNum(raw) || raw === 255) return;
-                    this.boostFes = raw * 0.01; this.boostFesAt = Date.now();
+                    if (raw === undefined) return;
+                    this.boostFes = isNum(raw) && raw !== 255 ? raw * 0.01 : null; this.boostFesAt = mono();
                 },
                 statusFESVehicleDynamicSwitchHMI: (v) => {
                     const raw = v && v.actualValueModeDrivingExperience, m = modeLabel(raw);
@@ -326,7 +293,7 @@ class DcData {
                 },
             },
         };
-        extra['de.bmw.infotainment.displaydataserver.DisplayDataServer'] = { functionalLibraryData: (v) => this._cruise(v) };
+        extra[DDS_IF] = { functionalLibraryData: (v) => this._cruise(v), $gone: () => { this.cruise = null; } };
         extra[LIMIT_IF] = {};
         extra[LIMIT_IF][LIMIT_EVENT] = (v) => this.limit.feed(v);
         extra[LIGHT_IF] = { IndicatorSteeringColumn: (v) => this.bc.value(v), IndicatorSteeringColumnComplete: (v) => this.bc.value(v) };
@@ -344,13 +311,9 @@ class DcData {
             playerState: (v) => this.media.feed('state', v),
             currentItemTime: (v) => this.media.feed('time', v),
         };
-        // the target pressures' own fields, by the names the car's TPMS description gives (statusTyrePressure is watched already)
-        targetNames(this.log).filter((n) => /^status/.test(n) && !extra[TPMS_IF][n]).forEach((n) => {
-            extra[TPMS_IF][n] = (v) => this._tyreTargets(n, v);
-        });
         this.car = new Car(ctx, ['rpm', 'speed', 'temps', 'gear', 'clusterGear', 'torque'], extra);
         this.car.setRedline(ctx.settings.get('redline') || 7000);
-        this.car.onSample(() => {}, () => { this.evLast = null; });
+        this.car.onSample((d) => { if (d.rpm >= 300) this.evRan = true; }, () => { this.evLast = null; });
     }
 
     start() { this._startDiag(); this.covers.start(); }
@@ -368,7 +331,7 @@ class DcData {
 
     /** The live snapshot. Every number SI (km/h, °C, bar, km, litres), null when there is no reading. */
     snapshot() {
-        const d = this.car.data(), demo = !!d.demo, now = Date.now();
+        const d = this.car.data(), demo = !!d.demo, now = mono();
         const t = now / 1000;
         const s = {
             demo,
@@ -377,7 +340,7 @@ class DcData {
             coolant: isNum(d.coolant) ? d.coolant : null,
             oil: isNum(d.oil) ? d.oil : null,
             gear: this._gear(d),
-            boost: this._boost(d),
+            boost: this._boost(),
             oilP: isNum(this.oilP) && now - this.oilPAt < OILP_STALE_MS ? this.oilP : null,
             hvSoc: isNum(this.hvSoc) && now - this.hvSocAt < HV_STALE_MS ? this.hvSoc : null,
             rangeKm: this.rangeKm,
@@ -390,7 +353,7 @@ class DcData {
             torque: isNum(d.torque) ? d.torque : null,
             battKw: isNum(this.battKw) && now - this.battKwAt < HVP_STALE_MS ? this.battKw : null,
             motor: this.motor && !this.motorBad && now - this.motorAt < HVP_STALE_MS ? this.motor : null,
-            cruise: this.cruise,
+            cruise: this._cruiseNow(d.speed, now),
             carSpeedUnit: this.carUnits.speed === 'MEILEN' ? 'mph' : this.carUnits.speed === 'KILOMETER' ? 'km/h' : null,   // the cruise set speed's
             hybrid: this.hvSeen || this.phev(),
             limit: this.limit.now(),
@@ -413,9 +376,9 @@ class DcData {
             s.hybrid = true;
             if (!s.limit) s.limit = this.ctx.settings.get('units') === 'metric' ? { shown: 80, unit: 'kmh' } : { shown: 45, unit: 'mph' };
         }
-        // a plug-in hybrid driving on its battery: the engine stopped (no revs) while the car is ready or rolling
+        // a plug-in hybrid driving on its battery: the engine stopped (0 revs, not just no reading) while the car is ready or rolling
         const ready = this.vstate.state === 10;
-        s.eDrive = this.phev() && !(s.rpm >= 300) && (ready || s.speed > 0.5 || (demo && isElectric(s.mode)));
+        s.eDrive = this.phev() && isNum(s.rpm) && s.rpm < 300 && (ready || s.speed > 0.5 || (demo && isElectric(s.mode)));
         s.evRangeKm = isNum(s.hvSoc) ? s.hvSoc * this._kmPerPct() : null;
         // the engine's and the electric motor's torque and power together (Nm; kW, 1 kW = 1.341 hp)
         const all = driveOf({ torque: s.torque, rpm: s.rpm, speed: s.speed, motor: s.motor, battKw: s.battKw, kRpm: this._kRpm(d.gear), hybrid: this.phev() }, this.cfg.motor);
@@ -428,37 +391,38 @@ class DcData {
         if (d.stage === 'P' || d.stage === 'R' || d.stage === 'N') return d.stage;
         if (d.gear === -1) return 'R';
         if (d.gear > 0) return String(d.gear);
-        if (d.gear === 0) return d.speed > 3 ? 'N' : (d.stage === 'D' ? 'D' : 'P');
+        if (d.gear === 0) return d.stage === 'D' ? 'D' : d.speed > 3 ? 'N' : 'P';
         return d.stage === 'D' ? 'D' : null;
     }
 
-    _boost(d) {
-        const now = Date.now();
-        if (isNum(this.boostFes) && now - this.boostFesAt < FRESH_MS) return this.boostFes;
+    /** The sport display's boost, sent when it changes: while it is quiet the engine unit's, when that answers. */
+    _boost() {
+        const now = mono(), fes = isNum(this.boostFes);
+        if (fes && now - this.boostFesAt < FRESH_MS) return this.boostFes;
         if (isNum(this.boostDme) && now - this.boostDmeAt < FRESH_MS) return this.boostDme;
-        return null;
+        return fes ? this.boostFes : null;
     }
 
     /** Fuel 0..1: the engine unit's percentage when it gives one, else litres over the tank size (setting). */
     _fuel() {
-        if (isNum(this.fuelPct) && Date.now() - this.fuelPctAt < FUEL_STALE_MS) return this.fuelPct / 100;
+        if (isNum(this.fuelPct) && mono() - this.fuelPctAt < FUEL_STALE_MS) return this.fuelPct / 100;
         const tank = Number(this.ctx.settings.get('tankLitres')) || 65;
         return isNum(this.fuelL) ? Math.min(1, this.fuelL / tank) : null;
     }
 
-    /** Target pressures found in a TPMS value: kept per tyre, logged when they change. */
-    _tyreTargets(field, v) {
-        const t = tyreTargets(field === 'statusTyrePressure' ? v : { [field]: v }, {}, 0, field !== 'statusTyrePressure' && isTargetName(field));
-        const keys = Object.keys(t).filter((k) => isNum(t[k]) && t[k] > 0 && t[k] < 65532);
-        if (!keys.length) return;
+    /** The target pressures (raw, as the pressures): logged when they change. */
+    _tyreTargets(v) {
+        if (!v || typeof v !== 'object') return;
         const before = JSON.stringify(this.tyreTargetRaw);
-        keys.forEach((k) => { this.tyreTargetRaw[k] = t[k]; });
-        if (JSON.stringify(this.tyreTargetRaw) !== before) {
-            this.log.info('tyre targets from ' + field + ': ' + CORNERS.map((k) => {
-                const b = this._tyreBar(this.tyreTargetRaw[k]);
-                return k + ' ' + (isNum(b) ? b.toFixed(2) + ' bar' : '--');
-            }).join(', '));
-        }
+        CORNERS.forEach((k) => {
+            const x = v['targetPressureTyre' + k + 'H'];
+            if (x !== undefined) this.tyreTargetRaw[k] = isNum(x) && x > 0 && x < 65532 ? x : undefined;
+        });
+        if (JSON.stringify(this.tyreTargetRaw) === before) return;
+        this.log.info('tyre targets: ' + CORNERS.map((k) => {
+            const b = this._tyreBar(this.tyreTargetRaw[k]);
+            return k + ' ' + (isNum(b) ? b.toFixed(2) + ' bar' : '--');
+        }).join(', '));
     }
 
     /** A TPMS raw (0.1 x the car's unit, 65532 and up = none) in bar: by the car's unit when known, else by the range of
@@ -473,26 +437,30 @@ class DcData {
         return v;
     }
 
-    _kmPerPct() {
-        return this.ev.pct >= EV_MIN_PCT && this.ev.km > 0 ? Math.min(EV_MAX_KM_PER_PCT, Math.max(EV_MIN_KM_PER_PCT, this.ev.km / this.ev.pct)) : EV_KM_PER_PCT;
-    }
+    _kmPerPct() { return Math.min(EV_MAX_KM_PER_PCT, Math.max(EV_MIN_KM_PER_PCT, this.ev.km / this.ev.pct)); }
 
     /**
-     * Learn the km per % of charge from driving on electric power, in Electric and in Hybrid mode alike: each pair of
-     * charge readings (they come a few times a minute, in 0.1 % steps) with the car moving and the engine off at both
-     * (revs under 300) adds its km and its change of charge (recuperation counts against it); stretches with the engine
-     * running (it drives or charges the car, so its km are not the battery's) and stops are left out, without losing
-     * what was gathered. Once the gathered charge reaches a whole 1 %, it counts. 1.1.x counted the km of every stretch
-     * whose reading had not moved yet, piling up km against no charge: 14 mi on 7 % (a 12 kWh 330e, Dec 28 2026).
+     * Learn the km per % of charge from driving on electric power, in Electric and in Hybrid mode alike. Each pair of charge
+     * readings (they come every 5 s, in 0.1 % steps) with the engine off at both and in between adds its km and its change of
+     * charge; recuperation counts against it. Two things make that the battery's own work:
+     *   - the car's motion: speed the engine built up carries the car on without the battery (1.2 counted those km, so Hybrid
+     *     driving ran the range up to its limit), and speed the motor builds up is not used up yet. The change of the motion's
+     *     energy over the pair is taken out (EV_MOTION);
+     *   - stops: what the heater and the rest use at a light or in a queue counts, up to EV_STOP_MS (then the car is parked, or
+     *     on the cable).
+     * Stretches with the engine running are left out without losing what was gathered. Once the gathered charge reaches a whole
+     * 1 %, it counts. (1.1.x counted km against no charge: 14 mi on 7 %.)
      */
     _evLearn(soc, t) {
-        const d = this.car.data(), L = this.evLast;
-        const electric = isNum(d.speed) && d.speed >= 5 && isNum(d.rpm) && d.rpm < 300;
-        this.evLast = { t, soc, electric };
-        if (!L || !L.electric || !electric || t - L.t > 15000) return;
+        const d = this.car.data(), L = this.evLast, ran = this.evRan, v = isNum(d.speed) ? Math.max(0, d.speed) : null;
+        this.evRan = false;
+        if (v >= 5) this.evMovedAt = t;
+        const electric = v !== null && isNum(d.rpm) && d.rpm < 300 && soc > EV_LOW_PCT && soc < EV_HIGH_PCT && (v >= 5 || (this.vstate.state === 10 && t - this.evMovedAt < EV_STOP_MS));
+        this.evLast = { t, soc, v, electric };
+        if (!L || !L.electric || !electric || ran || t - L.t > EV_PAIR_MS || Math.abs(L.soc - soc) > EV_JUMP_PCT) return;
         const R = this.evRun || (this.evRun = { km: 0, pct: 0 });
-        R.km += d.speed * (t - L.t) / 3600000;
-        R.pct += L.soc - soc;
+        R.km += (L.v + v) / 2 * (t - L.t) / 3600000;
+        R.pct += L.soc - soc + EV_MOTION * (L.v * L.v - v * v);
         if (R.pct < -1) { this.evRun = null; return; }                // a long recuperation downhill: start again
         if (R.pct < 1) return;
         this.ev.km += R.km; this.ev.pct += R.pct;
@@ -501,7 +469,10 @@ class DcData {
         if (!this.evSaved || t - this.evSaved > 60000) {
             this.evSaved = t;
             this.log.info('electric range: ' + this.ev.km.toFixed(1) + ' km on ' + this.ev.pct.toFixed(1) + ' % so far, ' + this._kmPerPct().toFixed(2) + ' km per %');
-            try { fs.writeFileSync(this.evFile, JSON.stringify(this.ev)); } catch (e) { this.log.warn('electric range: cannot save (' + e.message + ')'); }
+            try {
+                fs.writeFileSync(this.evFile + '.tmp', JSON.stringify(this.ev));
+                fs.renameSync(this.evFile + '.tmp', this.evFile);
+            } catch (e) { this.log.warn('electric range: cannot save (' + e.message + ')'); }
         }
     }
 
@@ -512,8 +483,15 @@ class DcData {
         const c = cruiseOf(v), key = c ? c.kind + ' ' + c.look + ' ' + c.set + ' ' + c.bars : 'off';
         if (raw !== this.cruiseRaw && this.cruiseRawLogged < 200) { this.cruiseRawLogged++; this.log.info('cruise raw: ' + raw + ' -> ' + key); }
         this.cruiseRaw = raw;
-        if (key !== this.cruiseKey) this.cruiseKey = key;
-        this.cruise = c;
+        this.cruise = c; this.cruiseAt = mono();
+    }
+
+    /** The cruise control or limiter to show: null once its record has been quiet too long for a car on the move. */
+    _cruiseNow(speed, now) {
+        if (!this.cruise || speed <= 5) return this.cruise;
+        const age = now - this.cruiseAt;
+        if (age > CRUISE_REREAD_MS) this.car.refresh(DDS_IF);
+        return age > CRUISE_STALE_MS ? null : this.cruise;
     }
 
     /** What plays (dc_media.js), without the phone's part once its player is gone. */
@@ -536,15 +514,16 @@ class DcData {
 
     /**
      * Is the motor's own reading believable? Its identifier was decoded on another BMW, so it is held against the battery's
-     * power every 5 s while driving: with the battery giving or taking over 8 kW, the motor's must point the same way and be
-     * within 0.4 to 2 times what the battery's says. Five misses in a row: the estimate from the battery for the rest of this start.
+     * power every 5 s while driving: with the battery giving or taking over 20 kW (under that the cabin heater's 5 kW would
+     * count too much), the motor's must point the same way and be within 0.6 to 1.5 times what the battery's says, so half or
+     * double the truth is caught. Five misses in a row: the estimate from the battery for the rest of this start.
      */
     _motorCheck(battKw) {
         const m = this.motor, c = this.cfg.motor || {}, d = this.car.data();
-        if (!m || this.motorBad || !(d.speed >= 5) || Math.abs(battKw) < 8) return;
+        if (!m || this.motorBad || !(d.speed >= 5) || Math.abs(battKw) < CHECK_MIN_KW) return;
         const eff = isNum(c.eff) ? c.eff : 0.9, want = battKw > 0 ? (battKw - (isNum(c.auxKw) ? c.auxKw : 0.5)) * eff : battKw / eff;
         const k = m.kw / want;
-        this.motorOff = k >= 0.4 && k <= 2 ? 0 : this.motorOff + 1;
+        this.motorOff = k >= 0.6 && k <= 1.5 ? 0 : this.motorOff + 1;
         if (this.motorOff < 5) return;
         this.motorBad = true;
         this.log.info('electric motor: its unit\'s reading (' + m.nm + ' Nm at ' + m.rpm + ' rpm, ' + m.kw.toFixed(1) + ' kW) doesn\'t fit the battery\'s ' + battKw.toFixed(1) + ' kW; estimated from the battery instead');
@@ -553,7 +532,7 @@ class DcData {
     /** What the torque and power gauges are made of, logged every 10 s (an hour's worth per start). With the engine off, an
      *  engine torque that follows the motor's would mean the car's own torque already counts the motor. */
     _motorLog() {
-        const t = Date.now(), d = this.car.data(), m = this.motor;
+        const t = mono(), d = this.car.data(), m = this.motor;
         if (t - this.motorLogAt < 10000 || this.motorLogged >= 360) return;
         this.motorLogAt = t; this.motorLogged++;
         const n = (v, k) => (isNum(v) ? v.toFixed(k || 0) : '--');
@@ -573,20 +552,24 @@ class DcData {
             Promise.resolve().then(() => link.init()).catch((e) => this.log.info('engine unit link not available: ' + (e && e.message || e)));
             rd = new DidReader(link, { ecu: dme.ecu || 18 });
         } catch (e) { this.log.info('diagnostic readings off: ' + (e && e.message || e)); return; }
-        let busy = false, baro = 101.3, baroAt = 0;
+        let busy = false, baro = 101.3, baroAt = -1e9, state;
         const ask = { fuel: 0, hv: 0, oilP: 0, power: 0, volt: 0, motor: 0, batt: 0 }, miss = { fuel: 0, hv: 0, oilP: 0, power: 0, motor: 0 };
+        const afresh = () => { Object.keys(ask).forEach((k) => { ask[k] = -1e9; }); Object.keys(miss).forEach((k) => { miss[k] = 0; }); };
+        afresh();
         this.diagTimer = setInterval(() => {
-            if (busy || this.demo()) return;
-            const now = Date.now();
+            // the units wake with the car: those that slept through the first questions are asked again at once
+            if (this.vstate.state !== state) { state = this.vstate.state; if (state === 7 || state === 8 || state === 10) afresh(); }
+            if (busy || this.demo() || this.vstate.drop()) return;       // nothing is asked while the car is off
+            const now = mono();
+            // the long pauses are for units never heard from; one that has answered before is only quiet for a moment
             const want = {
-                fuel: now - ask.fuel >= (miss.fuel >= 3 ? FUEL_RETRY_MS : FUEL_EVERY_MS),
-                // the hybrid battery: every 5 s while shown (always on a plug-in hybrid: the bottom row has it); else probed
-                // once a minute, so the BC button learns there is one
-                hv: now - ask.hv >= ((this.wants.hv || this.phev()) && miss.hv < 3 ? HV_EVERY_MS : HV_PROBE_MS),
-                oilP: this.wants.oilP && list('oilP').length > 0 && now - ask.oilP >= (miss.oilP >= 3 ? OILP_RETRY_MS : OILP_EVERY_MS),
+                fuel: now - ask.fuel >= (miss.fuel >= 3 && !isNum(this.fuelPct) ? FUEL_RETRY_MS : FUEL_EVERY_MS),
+                // the hybrid battery: every 5 s on a plug-in hybrid (the bottom row has it); else a look once a minute
+                hv: now - ask.hv >= (this.phev() && (miss.hv < 3 || this.hvSeen) ? HV_EVERY_MS : HV_PROBE_MS),
+                oilP: this.wants.oilP && list('oilP').length > 0 && now - ask.oilP >= (miss.oilP >= 3 && !isNum(this.oilP) ? OILP_RETRY_MS : OILP_EVERY_MS),
                 // the electric motor, for the torque and power gauges: only while they are on screen
-                power: this.wants.power && this.phev() && now - ask.power >= (miss.power >= 5 && (miss.motor >= 3 || this.motorBad) ? HVP_RETRY_MS : HVP_EVERY_MS),
-                boost: this.wants.boost && list('boost').length > 0 && now - this.boostFesAt >= FRESH_MS,
+                power: this.wants.power && this.phev() && now - ask.power >= (miss.power >= 5 && (miss.motor >= 3 || this.motorBad) ? (isNum(this.battKw) ? HVP_AGAIN_MS : HVP_RETRY_MS) : HVP_EVERY_MS),
+                boost: this.wants.boost && list('boost').length > 0 && (!isNum(this.boostFes) || now - this.boostFesAt >= FES_QUIET_MS),
             };
             if (!want.fuel && !want.hv && !want.oilP && !want.boost && !want.power) return;
             busy = true;
@@ -594,7 +577,7 @@ class DcData {
                 if (want.fuel) {
                     ask.fuel = now;
                     const v = await rd.read(FUEL_OBD);
-                    if (isNum(v)) { if (miss.fuel >= 3 || !isNum(this.fuelPct)) this.log.info('fuel level: ' + v.toFixed(0) + ' % from the engine unit'); this.fuelPct = v; this.fuelPctAt = Date.now(); miss.fuel = 0; }
+                    if (isNum(v)) { if (miss.fuel >= 3 || !isNum(this.fuelPct)) this.log.info('fuel level: ' + v.toFixed(0) + ' % from the engine unit'); this.fuelPct = v; this.fuelPctAt = mono(); miss.fuel = 0; }
                     else if (++miss.fuel === 3) this.log.info('fuel level: no OBD 2F from the engine unit; litres over the tank size instead');
                 }
                 if (want.hv) {
@@ -602,19 +585,19 @@ class DcData {
                     const v = await rd.read(HV_SOC);
                     if (isNum(v)) {
                         if (!this.hvSeen) this.log.info('hybrid battery: ' + v.toFixed(1) + ' % (SME 0x07, DDBC)');
-                        this.hvSeen = true; this.hvSoc = v; this.hvSocAt = Date.now(); miss.hv = 0;
+                        this.hvSeen = true; this.hvSoc = v; this.hvSocAt = mono(); miss.hv = 0;
                         this._evLearn(v, this.hvSocAt);
                     } else miss.hv++;
                 }
                 if (want.power) {
                     ask.power = now;
-                    // the motor's own unit; one that doesn't answer is asked again once a minute
-                    if (!this.motorBad && (miss.motor < 3 || now - ask.motor >= MOTOR_RETRY_MS)) {
+                    // the motor's own unit; one that never answered is asked again once a minute
+                    if (!this.motorBad && (miss.motor < 3 || now - ask.motor >= (this.motor ? HVP_AGAIN_MS : MOTOR_RETRY_MS))) {
                         ask.motor = now;
                         const u = await link.read(MOTOR.ecu, MOTOR.did, MOTOR.timeoutMs).catch(() => null), m = motorOf(u);
                         if (m) {
                             if (!this.motorAt) this.log.info('electric motor: its own unit gives torque and speed (EME 0x1A, DEA7)');
-                            this.motor = m; this.motorAt = Date.now(); miss.motor = 0;
+                            this.motor = m; this.motorAt = mono(); miss.motor = 0;
                         } else if (++miss.motor === 3) this.log.info('electric motor: no torque from its own unit (EME 0x1A, DEA7: ' + (u ? u.map((x) => x.toString(16)).join(' ') : 'no reply') + '), estimated from the battery');
                     }
                     // the battery's power: the estimate's source when the motor's unit is no help, else a check on it every 5 s
@@ -627,7 +610,7 @@ class DcData {
                             if (isNum(v)) { this.hvVolt = v; ask.volt = now; }
                         }
                         const a = isNum(this.hvVolt) ? await rd.read(HV_AMP) : null;
-                        if (isNum(a)) { this.battKw = -a * this.hvVolt / 1000; this.battKwAt = Date.now(); miss.power = 0; if (direct) this._motorCheck(this.battKw); }
+                        if (isNum(a)) { this.battKw = -a * this.hvVolt / 1000; this.battKwAt = mono(); miss.power = 0; if (direct) this._motorCheck(this.battKw); }
                         else if (++miss.power === 5) this.log.info('electric motor: the battery unit gives no voltage or current (SME 0x07, DD68 / DD69)' + (direct ? '' : ', the gauges show the engine alone'));
                     }
                     this._motorLog();
@@ -640,12 +623,12 @@ class DcData {
                 if (want.oilP) {
                     ask.oilP = now;
                     const o = await rd.value('oilP', list('oilP'));          // absolute kPa
-                    if (isNum(o)) { this.oilP = Math.max(0, (o - baro) / 100); this.oilPAt = Date.now(); miss.oilP = 0; }
+                    if (isNum(o)) { this.oilP = Math.max(0, (o - baro) / 100); this.oilPAt = mono(); miss.oilP = 0; }
                     else if (++miss.oilP === 3) this.log.info('oil pressure: the engine unit answers none of the config.dme.oilP candidates; asked every 30 s');
                 }
                 if (want.boost) {
                     const m = await rd.value('boost', list('boost'));
-                    if (isNum(m)) { this.boostDme = (m - baro) / 100; this.boostDmeAt = Date.now(); }
+                    if (isNum(m)) { this.boostDme = (m - baro) / 100; this.boostDmeAt = mono(); }
                 }
             })().catch((e) => this.log.info('diagnostic read: ' + (e && e.message || e))).then(() => { busy = false; });
         }, 200);
@@ -654,8 +637,6 @@ class DcData {
 
 DcData.modeLabel = modeLabel;
 DcData.isElectric = isElectric;
-DcData.tyreTargets = tyreTargets;
-DcData.cornersOf = cornersOf;
 DcData.cruiseOf = cruiseOf;
 DcData.motorOf = motorOf;
 DcData.driveOf = driveOf;

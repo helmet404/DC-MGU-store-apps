@@ -9,6 +9,8 @@
  *                                0 the limit lifted, 29 a chime request (not a speed), 254 none, 255 unfilled
  *   unitOfMeasurementSpeedLimit  0 km/h, 1 mph, 2 none, 3 invalid
  *   presentWithdrawalLimitSpeed  1 a limit, 2 lifted
+ * The limit lifted is only believed when both say so (class 0 and withdrawal 2). A withdrawal of one limit (class 4: the end
+ * of a 20) or a record of zeros shows no sign: the national speed limit sign there could name 60 in a 30.
  *
  *   const sign = new LimitSign(log);
  *   extra[IFACE] = { [EVENT]: (v) => sign.feed(v) };
@@ -20,6 +22,7 @@
  * Text comes from dc_text.js (the theme's own baked fonts). Plain Node 8.
  */
 const { Surface, cell } = require('./dc_text');
+const { mono } = require('./kit/clock');
 
 const IFACE = 'de.bmw.dass.TrafficSignRecognition';
 const EVENT = 'TrafficSignRecognition';
@@ -36,8 +39,8 @@ function decode(v) {
     const wd = numOf(v.presentWithdrawalLimitSpeed);
     const uRaw = v.unitOfMeasurementSpeedLimit, u = numOf(uRaw);
     const unit = u === 1 || /MPH|MILE/i.test(String(uRaw)) ? 'mph' : u === 0 || /KM/i.test(String(uRaw)) ? 'kmh' : null;
-    // the limit lifted (class 0, "end of all", or withdrawal 2): the UK's national speed limit sign, if the unit is known
-    if ((cls === 0 || wd === 2) && unit) return { shown: 0, unit, end: true };
+    // all limits lifted: the UK's national speed limit sign, if the unit is known
+    if (cls === 0 && wd === 2 && unit) return { shown: 0, unit, end: true };
     if (cls === null || cls <= 0 || cls === 29 || cls > 30 || wd === 2) return null;
     return unit ? { shown: cls * 5, unit } : null;
 }
@@ -53,10 +56,10 @@ class LimitSign {
 
     feed(v) {
         this.n++;
-        this.at = Date.now();
+        this.at = mono();
         if (this.n <= LOG_RAW) this.log.info('speed limit event ' + this.n + ': ' + String(JSON.stringify(v)).slice(0, 300));
         const d = decode(v);
-        const key = d ? d.shown + ' ' + d.unit : 'none';
+        const key = d ? (d.end ? 'lifted' : d.shown) + ' ' + d.unit : 'none';
         if (key !== this.key) {
             this.log.info('speed limit: ' + key + ' (class ' + (v && v.presentClassLimitSpeed) + ', unit ' +
                 (v && v.unitOfMeasurementSpeedLimit) + ', withdrawal ' + (v && v.presentWithdrawalLimitSpeed) + ')');
@@ -67,7 +70,7 @@ class LimitSign {
 
     /** The sign to show now, or null. */
     now(t) {
-        if (!this.cur || (t || Date.now()) - this.at > STALE_MS) return null;
+        if (!this.cur || (t || mono()) - this.at > STALE_MS) return null;
         return this.cur;
     }
 }
@@ -84,7 +87,7 @@ const STYLES = ['uk', 'europe', 'us', 'canada'];
 
 /**
  * The sign, w x h RGBA (transparent round it); cur null: nothing. fonts: { num, word } for the rectangular signs,
- * { round, num3 } (three digits) for the round one, all dc_sign_* names from the theme's fonts. style:
+ * { round } for the round one, { num3 } for three digits on either, all dc_sign_* names from the theme's fonts. style:
  *   uk      the round sign (red ring, white disc, the number in black, no unit), mph or km/h; the limit lifted: the
  *           national speed limit sign (white disc, a black bar from top right to bottom left)
  *   europe  the same round sign; the limit lifted: the end of all restrictions (white disc, thin black stripes across)
@@ -131,13 +134,14 @@ function paintSign(w, h, cur, fonts, style) {
         fill((x, y) => sdRoundRect(x, y, cx, ccy, hw, hh, r), WHITE);
         const bw = Math.max(2, Math.round(sw * 0.035)), inset = Math.max(3, Math.round(sw * 0.05));
         fill((x, y) => Math.abs(sdRoundRect(x, y, cx, ccy, hw - inset, hh - inset, r * 0.7) + bw / 2) - bw / 2, BLACK);
-        const wordH = cell(fonts.word).h, numH = cell(fonts.num).h;
+        const num = txt.length > 2 && fonts.num3 || fonts.num;              // three digits (Canada's 100) in a narrower font
+        const wordH = cell(fonts.word).h, numH = cell(num).h;
         const top = Math.round(ccy - hh + inset + bw + sh * 0.04), bx = Math.round(cx - hw), bw2 = Math.round(sw);
         words.forEach((wd, i) => s.text(wd, bx, top + Math.round(wordH * 0.92 * i), { font: fonts.word, color: BLACK, align: 'center', w: bw2 }));
         const below = under ? wordH : 0;
         const textTop = top + wordH * (0.92 * (words.length - 1) + 1);
         const nTop = Math.round(textTop + (ccy + hh - inset - bw - below - textTop - numH) / 2);
-        s.text(txt, bx, nTop, { font: fonts.num, color: BLACK, align: 'center', w: bw2 });
+        s.text(txt, bx, nTop, { font: num, color: BLACK, align: 'center', w: bw2 });
         if (under) s.text(under, bx, nTop + numH, { font: fonts.word, color: BLACK, align: 'center', w: bw2 });
         return s.buf;
     }

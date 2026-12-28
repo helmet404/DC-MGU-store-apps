@@ -2,7 +2,7 @@
   "id": "dc",
   "title": "DC cluster themes",
   "description": "An instrument cluster theme, set up for a 330e (G20) plug-in hybrid: a straight blue rev bar along the top (eDRIVE under it while the engine is off), the Waze map on the left with now playing and its album cover, the speed limit sign (UK, European, US or Canadian) and the drive mode, the cruise control or speed limiter, the speed and a big gear on the right beside gauges the BC button cycles (boost and oil temperature, water temperature and oil pressure, boost, torque and power), and a bottom row with range, fuel, a car whose tyres turn green or red with their pressure, the battery's charge and electric range, coolant and outside temperature. It can be switched off for BMW's own cluster.",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "vendor": "custom",
   "loggingId": "OAC3",
   "autostart": true,
@@ -61,7 +61,8 @@
     },
     "de.bmw.infotainment.vehicle.TPMS": {
       "statusTyrePressure": "rs",
-      "_optional": "the tyre colours on the bottom row's car"
+      "statusTargetTyrePressure": "rs",
+      "_optional": "the tyre colours on the bottom row's car, by each tyre's target from iDrive's menu"
     },
     "de.bmw.infrastructure.EnvironmentalInformation": {
       "ExteriorTemperature": "s"
@@ -425,6 +426,9 @@
       "label": "Oil temperature warning",
       "type": "number",
       "unit": "°C",
+      "labels": {
+        "0": "Off"
+      },
       "default": 130,
       "steps": [
         0,
@@ -444,6 +448,9 @@
       "label": "Coolant temperature warning",
       "type": "number",
       "unit": "°C",
+      "labels": {
+        "0": "Off"
+      },
       "default": 115,
       "steps": [
         0,
@@ -460,6 +467,9 @@
       "label": "Boost warning",
       "type": "number",
       "unit": "bar",
+      "labels": {
+        "0": "Off"
+      },
       "default": 0,
       "steps": [
         0,
@@ -486,7 +496,7 @@
       "options": [
         [
           "auto",
-          "Auto (until the car sends data)"
+          "Auto (only without a car)"
         ],
         [
           "on",
@@ -539,8 +549,8 @@
           "factor": 1,
           "offset": 0,
           "min": 20,
-          "max": 255,
-          "note": "OBD PID 0x0B intake manifold absolute pressure, kPa (max 255 = 1.5 bar boost)"
+          "max": 254,
+          "note": "OBD PID 0x0B intake manifold absolute pressure, kPa (stops at 255 = 1.5 bar boost, which is no reading then)"
         },
         {
           "obd": "0B",
@@ -549,7 +559,7 @@
           "factor": 1,
           "offset": 0,
           "min": 20,
-          "max": 255,
+          "max": 254,
           "note": "OBD service 01 PID 0x0B (same as F40B)"
         }
       ],

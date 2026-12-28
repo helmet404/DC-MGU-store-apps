@@ -35,8 +35,14 @@ mgu.run({
         return startCluster(bg);
     },
     start(ctx) {
-        const cluster = ctx.background || startCluster(ctx);
-        if (!cluster) return;
-        new DcPage(ctx, cluster).start();
+        const open = () => {
+            const cluster = ctx.background || startCluster(ctx);
+            if (cluster) new DcPage(ctx, cluster).start();
+        };
+        // the platform makes the screens at power-up too: with "Start with the car" off, the theme waits until one is shown
+        const power = String(ctx.app && ctx.app.startReason) === 'AUTOSTART';
+        if (ctx.background || !power || ctx.settings.get('autoStart') !== false || ctx.ui.isVisible('MAIN')) { open(); return; }
+        let opened = false;
+        ctx.ui.onVisible((name, on) => { if (on && !opened) { opened = true; ctx.log.info('opened: starting the theme'); open(); } });
     },
 });

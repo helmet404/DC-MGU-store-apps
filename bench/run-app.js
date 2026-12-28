@@ -152,6 +152,10 @@ setInterval(() => {
     const tp = Math.round(num('tyreP', 2.3) * 10), tt = Math.round(num('tyreT', 24) + 40);
     hu.feed('de.bmw.infotainment.vehicle.TPMS', 'statusTyrePressure', { actualValuePressureTyreFLH: tp, actualValuePressureTyreFRH: tp, actualValuePressureTyreRLH: tp + 2, actualValuePressureTyreRRH: tp + 2 });
     hu.feed('de.bmw.infotainment.vehicle.TPMS', 'statusTyreTemperature', { actualValueTemperatureTyreFLH: tt, actualValueTemperatureTyreFRH: tt, actualValueTemperatureTyreRLH: tt + 3, actualValueTemperatureTyreRRH: tt + 3 });
+    if (typeof manual.tyreTarget === 'number') {               // iDrive's target pressure (bar), the rear pair a notch higher
+        const tg = Math.round(manual.tyreTarget * 10);
+        hu.feed('de.bmw.infotainment.vehicle.TPMS', 'statusTargetTyrePressure', { targetPressureTyreFLH: tg, targetPressureTyreFRH: tg, targetPressureTyreRLH: tg + 2, targetPressureTyreRRH: tg + 2 });
+    }
 }, 50);
 
 // what the app actually sees, so the page shows demo values too

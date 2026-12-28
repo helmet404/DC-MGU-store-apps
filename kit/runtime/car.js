@@ -4,7 +4,8 @@
  *
  *   const car = new Car(ctx, ['rpm', 'speed', 'accel', 'temps', 'gear', 'torque'], extra);
  *   extra (optional) = { iface: { field: fn } }, more fields on the same watches (one proxy per interface);
- *   a "$pollMs" number in an interface's object re-reads its fields that often (for fields the car never notifies)
+ *   a "$pollMs" number in an interface's object re-reads its fields that often (for fields the car never notifies);
+ *   a "$gone" function is called once its provider has been away for GONE_MS
  *   car.setRedline(rpm) -> the demo drive revs to this rpm (default 7000)
  *   car.data()      -> { rpm, speed, gLong, gLat, coolant, oil, gear, torque, demo }
  *   car.onSample(fn)-> fn(data, tMs) on every new speed/rpm/accel sample (also in demo, 20 Hz)
@@ -12,19 +13,23 @@
  * Scalings are BMW's own (M Laptimer TypeConverters); an app's app.json
  * "config.scaling" entries override them. The app's app.json "signals" must
  * list the interfaces (see SIGNALS below for the exact entries).
- * Demo: setting "demo" = auto (until the car answers) / on (until the car itself drives over 5 km/h) / off.
+ * A reading goes away (undefined) when the car sends its "no value" code, when its provider has gone, and, for the speed and
+ * the revs, when nothing has come for STALE_MS while the car moves or the engine turns.
+ * Demo: setting "demo" = auto (only where there is no car: the PC; never in a car, however late its signals come) / on (until
+ * the car itself drives over 5 km/h) / off.
  * data().stage = the selector position 'P' / 'R' / 'N' / 'D' (gearbox signal), else undefined.
  * 'clusterGear' (with 'gear'): the gear the cluster shows, a manual's only real one; data().gearFrom 'cluster' and
  * data().manual true while the gear comes from there (the gearbox itself sends none).
  * data().condition = BMW's vehicle state number ('condition' group; 10 = drive-ready), else undefined.
  */
 const Sim = require('./sim');
+const { mono } = require('./clock');
 
 const SCALE = {
-    rpm: { factor: 0.25, offset: 0, invalid: 65535 },
-    speed: { factor: 0.015625, offset: 0, invalid: 65535 },
-    accel: { factor: 0.002, offset: -65, invalid: 65535 },
-    temp: { factor: 1, offset: -48, invalid: 255 },
+    rpm: { factor: 0.25, offset: 0, invalid: 65535, invalidFrom: 65532 },
+    speed: { factor: 0.015625, offset: 0, invalid: 65535, invalidFrom: 65532 },
+    accel: { factor: 0.002, offset: -65, invalid: 65535, invalidFrom: 65532 },
+    temp: { factor: 1, offset: -48, invalid: 255, invalidFrom: 254 },
     // 12 bit, 0.5 Nm per bit with 0 Nm at raw 2047 (negative = engine braking), 4095 = 'no value'
     torque: { factor: 0.5, offset: -1023.5, invalid: 65535, invalidFrom: 4095 },
 };
@@ -105,6 +110,21 @@ const R_SETTLE_MS = 1500;
 const SHOWN_GEAR = ['de.bmw.powertrain.Powertrain', 'dataDisplayGearboxSecure'];
 const DATA_GEAR = ['de.bmw.infotainment.displaydataserver.DisplayDataServer', 'functionalLibraryData'];
 
+// the readings each provider gives: they go with it once it has been away for GONE_MS (a short drop keeps them, since a field
+// sent on change only may not come again at once)
+const GIVES = {
+    'de.bmw.infotainment.vehicle.CDS': ['rpm', 'coolant', 'oil'],
+    'de.bmw.infotainment.vehicle.CDS2': ['gLong', 'gLat'],
+    'de.bmw.infotainment.vehicle.Vehicle2': ['speed'],
+    'de.bmw.infrastructure.VehicleInformation': ['stage', 'gear', 'program'],
+    'de.bmw.infotainment.drivingexcitement.FES': ['torque'],
+};
+const GONE_MS = 2000;
+// a moving car's speed and a turning engine's revs change all the time: over `over` and nothing new for REREAD_MS, the field is
+// read again (once a second); for STALE_MS, there is no reading. Below it they may rightly stand still for minutes.
+const LIVELY = { speed: { over: 5, iface: 'de.bmw.infotainment.vehicle.Vehicle2' }, rpm: { over: 300, iface: 'de.bmw.infotainment.vehicle.CDS' } };
+const REREAD_MS = 1200, STALE_MS = 3000;
+
 // app.json "signals" entries per group (copy into the app)
 const SIGNALS = {
     rpm: ['de.bmw.infotainment.vehicle.CDS', 'statusEngineSpeed2'],
@@ -171,18 +191,22 @@ class Car {
         const over = (ctx.spec.config && ctx.spec.config.scaling) || {};
         this.S = Object.assign({}, SCALE, over);
         this.live = {}; this.lastCar = 0; this.listeners = [];
+        this.at = {}; this.asked = {}; this.goneLog = 0;        // when speed and revs last came, when each interface was last re-read
         this.sim = new Sim(); this.simData = this.sim.sample();
         this.counts = {};
         this.demoActive = false; this.guess = new GearGuess();
         const sc = (k, raw) => {
             const c = this.S[k];
-            if (!c || raw === undefined || raw === null || raw === c.invalid || (c.invalidFrom !== undefined && raw >= c.invalidFrom)) return null;
+            if (!c || raw === undefined) return undefined;                 // not in this record: the last one stands
+            if (raw === null || raw === c.invalid || (c.invalidFrom !== undefined && raw >= c.invalidFrom)) return null;   // "no value"
             return raw * c.factor + (c.offset || 0);
         };
         const put = (k, v, tick) => {
-            if (v === null || v === undefined || (typeof v === 'number' && !isFinite(v))) return;
+            if (v === null) return this._forget([k]);
+            if (v === undefined || (typeof v === 'number' && !isFinite(v))) return;
             if (k === 'stage' && v === 'R' && this.live.stage !== 'R') this.rAt = Date.now();   // when the reverse began
             this.live[k] = v; this.lastCar = Date.now();
+            if (LIVELY[k]) this.at[k] = mono();
             if (k === 'gear' && v > 0) this.boxGear = true;   // the gearbox itself names gears: not a manual
             this.counts[k] = (this.counts[k] || 0) + 1;      // readings per field, for an app's readings check
             // learned gear while driving; nothing at a standstill - the guess can't tell P, N or D
@@ -251,18 +275,22 @@ class Car {
         if (groups.includes('torque')) add('de.bmw.infotainment.drivingexcitement.FES', 'statusActualValueTorque2', (v) => { const tq = sc('torque', v.actualValueTorqueCrankshaft); put('torque', tq === null ? null : Math.max(0, tq)); });
         // extra[iface].$pollMs: re-read that interface's fields that often (signals.js), for fields the car never notifies
         // extra[iface].$instance: the instance to subscribe (the one its app.json "_instances" names), "1" by default
-        const pollMs = {}, inst = {};
+        const pollMs = {}, inst = {}, gone = {};
         Object.keys(extra || {}).forEach((iface) => Object.keys(extra[iface]).forEach((f) => {
             if (f === '$pollMs') pollMs[iface] = extra[iface][f];
             else if (f === '$instance') inst[iface] = extra[iface][f];
+            else if (f === '$gone') gone[iface] = extra[iface][f];
             else add(iface, f, extra[iface][f]);
         }));
         // a parked car sends nothing new for minutes (fields are notified on change), so "no data for
         // a while" doesn't mean "no car": once a signal's provider is there, stay on live data
         this.subs = [];
         this.t0 = Date.now();
-        Object.keys(watches).forEach((iface) => ctx.signals.watch(iface, inst[iface] || '1', watches[iface], this.log, pollMs[iface] ? { pollMs: pollMs[iface] } : undefined)
+        Object.keys(watches).forEach((iface) => ctx.signals.watch(iface, inst[iface] || '1', watches[iface], this.log,
+            { pollMs: pollMs[iface], onAvailable: (a) => this._provider(iface, a, gone[iface]) })
             .then((s) => { this.subs.push(s); this.log.info('signal ' + iface.split('.').pop() + (s.error ? ' error: ' + s.error : ' subscribed')); }));
+
+        setInterval(() => this._lively(), 500);
 
         // demo feed (20 Hz) - also keeps the sim warm so switching is seamless. On a busy or
         // slow CPU the timer fires late; replay every missed 50 ms step (up to 3 s) with its own
@@ -279,6 +307,45 @@ class Car {
                 if (d) this._emit(this.simData, simT);
             }
         }, 50);
+    }
+
+    /** These readings are no more. */
+    _forget(keys) {
+        keys.forEach((k) => { delete this.live[k]; delete this.at[k]; if (k === 'speed' || k === 'rpm') this.guessed = undefined; });
+    }
+
+    /** A provider came or went: once it has been away for GONE_MS its readings go. */
+    _provider(iface, on, gone) {
+        const w = this.away || (this.away = {});
+        clearTimeout(w[iface]);
+        if (on) return;
+        w[iface] = setTimeout(() => {
+            this.log.info('signal ' + iface.split('.').pop() + ': its provider is gone');
+            this._forget(GIVES[iface] || []);
+            if (iface === SHOWN_GEAR[0]) this.shown = undefined;
+            if (iface === DATA_GEAR[0]) this.dataGear = undefined;
+            if (gone) try { gone(); } catch (e) { this.log.warn('signal ' + iface + ': ' + e); }
+        }, GONE_MS);
+    }
+
+    /** Read an interface's fields again, at most once a second (sent on change only, a steady value is quiet). */
+    refresh(iface) {
+        const t = mono(), s = this.subs.find((x) => x.iface === iface);
+        if (!s || !s.refresh || t - (this.asked[iface] || -1e9) < 1000) return;
+        this.asked[iface] = t;
+        s.refresh();
+    }
+
+    /** The speed and the revs, while they must be changing: read again when quiet, then no reading (LIVELY). */
+    _lively() {
+        Object.keys(LIVELY).forEach((k) => {
+            if (!(this.live[k] > LIVELY[k].over) || this.at[k] === undefined) return;
+            const age = mono() - this.at[k];
+            if (age > STALE_MS) {
+                if (this.goneLog++ < 20) this.log.info(k + ': nothing new for ' + (age / 1000).toFixed(1) + ' s at ' + Math.round(this.live[k]) + ', no reading now');
+                this._forget([k]);
+            } else if (age > REREAD_MS) this.refresh(LIVELY[k].iface);
+        });
     }
 
     /** A stage the gearbox can't name (manual, out of reverse): a stale R no longer stands. */
@@ -304,7 +371,10 @@ class Car {
         // speed while driving, not even at the next red light. Set it again (parked) to bring the demo back.
         if (m !== this.demoMode) { this.demoMode = m; this.drove = false; }
         if (this.live.speed > 5) this.drove = true;
-        return (m === 'on' && !this.drove) || (m !== 'off' && m !== 'on' && !this.carPresent() && Date.now() - this.t0 > 5000);
+        // "Auto" in a car: never. Its services can take longer than any wait here to answer, and a made-up speed on the
+        // cluster is worse than none.
+        const inCar = !!(this.ctx.signals.hasNative && this.ctx.signals.hasNative());
+        return (m === 'on' && !this.drove) || (m !== 'off' && m !== 'on' && !inCar && !this.carPresent() && Date.now() - this.t0 > 5000);
     }
 
     data() {

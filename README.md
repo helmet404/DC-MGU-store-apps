@@ -45,7 +45,7 @@ git remote add origin https://github.com/<your-github-user>/DC.git   # make an e
 git push -u origin main
 ```
 
-`.gitignore` keeps `oap-sdk/` and `dist/` out of the repository. `oap-sdk/` here is a stub that only lets the build run on the Mac; the Store makes the real one on the car. Never ship a build made with the stub.
+`.gitignore` keeps new files in `oap-sdk/` and `dist/` out of the repository. This repository still carries an early copy of both from its first commit; the Store doesn't use them. `oap-sdk/` here is a stub that only lets the build run on the Mac; the Store makes the real one on the car. Never ship a build made with the stub, and don't commit a changed `dist/`.
 
 ### 2. Sign in on the car
 
@@ -66,6 +66,18 @@ Add your repository as a source (`helmet404/DC-MGU-store-apps`, on its branch **
 ### 6. Check the settings
 
 The defaults are set for a tuned 330e: mph, °C and psi, UK speed limit signs, gauge bars for a tuned car (**Gauge bars** has a standard 330e too), red zone from 6,500 rpm, 40 L tank, the Waze map on, plug-in hybrid features on, and tyres red under the car's own target pressure. Change them under **All settings** on DC's page. Every setting and button is listed in [apps/dc/README.md](apps/dc/README.md#settings).
+
+What's new in 1.3.1, after a check of the whole cluster code:
+
+- A reading the car no longer sends shows `--`. Before, the last speed, revs, temperature or gear could stay on the screen. In a car, DC never shows its demo drive by itself any more.
+- The electric range learns closer to the truth, above all in Hybrid mode, where it ran up to its limit. It starts again from 22 mi and never shows over 31 mi on a full charge.
+- The tyres use the car's own target pressures from a field BMW's own apps read, instead of a search by name.
+- Hot oil shows in red in every gauge view, not only in its own.
+- Right signs for temperatures below zero in °F, and room for 100 % charge with its range.
+- Songs of an hour or more show their times in full, and names with letters such as Ø, ß or Æ are drawn.
+- The speed doesn't flicker between two numbers, and the cruise control's set speed goes when the car stops sending it.
+- With **Start with the car** off, DC waits until you open its page.
+- If cluster-render has no room for a part of the theme, DC asks again later. Without room for the speed or the backdrop, BMW's cluster shows.
 
 What's new in 1.3:
 
@@ -90,15 +102,15 @@ What's new in 1.2:
 
 A few things were built from other owners' research and need one look on your car. DC writes what it sees to its log, so each can be confirmed or fixed:
 
-- **Tyre target pressures.** The field that carries the target from iDrive's tyre pressure menu isn't documented. DC looks it up in the car's own description of the tyre pressure service. The center screen's **Tyres** line says "Car targets … front, … rear" when it found them, or "Car has sent no target yet: red under 29 psi". The log lines starting `tyre targets` and `tyre pressure members` show what the car has.
+- **Tyre target pressures.** They come from the field BMW's own apps read (`statusTargetTyrePressure`). The center screen's **Tyres** line says "Car targets … front, … rear" once the car has sent them, or "Car has sent no target yet: red under 29 psi". The log's `tyre targets` line shows the figures.
 - **XtraBoost.** The badge shows XTRABOOST for both codes the car might send for it. Each mode change is logged as `drive mode: XTRABOOST (code 28)`, so the log shows which code the car sends.
-- **Speed limit sign.** The log's first `speed limit event` lines show the car's raw signal.
+- **Speed limit sign.** The log's `speed limit:` lines show what the car sends (class, unit, withdrawal). The national speed limit sign shows only when the car says outright that all limits have ended; if yours never says so, no sign shows there, and the log lines tell.
 - **Cruise control and the speed limiter.** Built from the cluster's display data codes. Each change is logged as `cruise raw: …`, so the log shows what the car sends if one looks wrong.
 - **Torque and power** of the engine and the electric motor together. Flat out in Sport or XtraBoost a standard 330e makes up to 420 Nm and 292 hp, a tuned one what its tuner says: if the gauges go well past your car's figures, the electric motor is counted twice. The log's `electric motor:` line says whether the motor's own unit answers or it is estimated from the battery, and the `power raw:` lines show each part.
 - **The album cover.** Each new one is logged as `cover: cover_….jpg, 600x337 jpeg, shown 0.8 s after the song began`; a song without one as `cover: none for this song (…)`, with the reason.
 - **The Waze map after a phone reconnect.** The log says `map: Waze shows it on "map", not in our window` and then `map: back in the window after 1 more try`. If the second line never comes, the first one carries Waze's reason.
 - **BMW's own map** (when Waze isn't connected) shows through the right part of its place on the cluster; the left part, with BMW's own speed, is covered. To move the edge, change `config.stockMap` in `apps/dc/app.json`.
-- **Electric range** starts at 22 mi on a full charge and learns from your engine-off driving. The log's `electric range:` lines show what it has learnt.
+- **Electric range** starts at 22 mi on a full charge and learns from your engine-off driving. The log's `electric range:` lines show what it has learnt. In simulated hour-long town and mixed drives it ended within 1.5 mi of the truth on electricity alone (about 4 mi too far in an hour of standing traffic), and 1 to 5 mi too far with the engine cutting in and out, as the engine then takes the hardest parts.
 - **Oil pressure** reads "--" until its engine-unit IDs are known. They go in `config.dme.oilP` in `apps/dc/app.json`.
 
 ## Update
