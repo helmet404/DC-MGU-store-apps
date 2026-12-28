@@ -31,13 +31,16 @@
  * row, and "eDRIVE" under the rev bar while the engine is off. The car's speed limit (Speed Limit Info) shows as a road sign
  * at the map's top left, in the style the setting "Speed limit sign" picks (UK, Europe, US, Canada; dc_sign.js).
  *
- * Now playing: with the map up, a card at its bottom left (its album tile, title, artist, progress); with the map off,
- * large in the map's place. The album tile is made from the album's name (dc_art.js): the car gives apps no picture.
+ * Now playing: with the map up, a card at its bottom left (its album cover, title, artist, progress); with the map off,
+ * large in the map's place. The cover is the file the head unit writes for its own screen (dc_cover.js); without one, a tile
+ * made from the album's name (dc_art.js). While nothing plays, or it is paused, the drive mode badge takes the card's place.
  *
  * Waze's map (robertnisipeanu's waze-on-cluster, shared/waze.js): with "Show Waze map" on, this connection asks cluster-render
  * to host the map in the left window (op "host"); the map is then drawn just under the plate, whose window turns see-through
  * once Waze reports the map showing. With the setting off the map is hidden (a hidden host: Waze sends no frames while we
- * cover the cluster) and now playing takes the window.
+ * cover the cluster) and now playing takes the window. waze-on-cluster gives up on a host it once couldn't use and stays on
+ * BMW's own map slot, in the middle, until the host changes (its map_feed.cpp fall_back): a phone that reconnects can end
+ * up there, so _mapWatch lets go and hosts again.
  *
  * Every timer and callback runs inside guard(): on the car an uncaught exception exits the app, and a second unexpected
  * exit uninstalls it.
@@ -56,6 +59,8 @@ const BENCH_SOCKET = process.env.HUD_CLUSTER_SOCKET;
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const TACH_MS = 33, TICK_MS = 100, STATUS_MS = 5000;
 const FLASH_MS = 120;                 // the shift flash's on / off time
+const REHOST_MS = [3000, 10000, 30000, 60000];   // Waze's map beside our window this long: host it again (1st, 2nd .. try)
+const REHOST_GAP_MS = 1500;           // between letting go and hosting again, so Waze sees both
 
 const WHITE = [246, 248, 252, 255];
 const SOFT = [200, 225, 250, 255];
@@ -92,6 +97,7 @@ class DcCluster {
         this.uni = {};                 // uniform key -> last sent value string
         this.layerStates = {};
         this.started = false;
+        this.besideAt = 0; this.rehosts = 0; this.rehostAt = 0; this.nudge = 0;    // _mapWatch
         this.data = new DcData(ctx, {
             onBc: () => this.guard('bc', () => this.nextView('BC button')),
             onState: () => this.guard('vehicle state', () => this._vehicleState()),
@@ -300,20 +306,21 @@ class DcCluster {
 
     /**
      * Draws one slot of a text layer when `key`'s content changed: clears the slot's rect (panel px), calls paint(surface,
-     * x, y) with the slot's top-left in the layer's own px, and sends that rect.
+     * x, y) with the slot's top-left in the layer's own px, and sends that rect. Returns whether it did.
      */
     _slot(layer, key, rect, content, paint) {
         const t = this.surfaces[layer];
-        if (!t) return;
+        if (!t) return false;
         const id = layer + ':' + key;
-        if (this.slots[id] === content) return;
+        if (this.slots[id] === content) return false;
         this.slots[id] = content;
         const x = Math.max(0, Math.round(rect[0] - t.box.x)), y = Math.max(0, Math.round(rect[1] - t.box.y));
         const w = Math.min(t.box.w - x, Math.round(rect[2])), h = Math.min(t.box.h - y, Math.round(rect[3]));
-        if (w <= 0 || h <= 0) return;
+        if (w <= 0 || h <= 0) return false;
         t.s.clear(x, y, w, h);
         paint(t.s, x, y, w, h);
         this.cr.pixels(t.ref, [{ x, y, w, h }], t.s.region(x, y, w, h));
+        return true;
     }
 
     /** What never changes while built: the rev bar's numbers and its unit line. */
@@ -450,6 +457,11 @@ class DcCluster {
         this._uniform('gauges', 'u_warn', [wr(0), wr(1), wr(2), three ? 1 : 0]);
         this.threeRows = three;
 
+        // now playing first: while nothing plays, the badge goes where its card was
+        const low = !s.media;
+        if (!low) this._slot('left', 'modeLow', this._modeRect(G.MODE.low), '', () => {});
+        if (this._nowPlaying(s) && low) this.slots['left:modeLow'] = null;
+
         // the drive mode in the badge: its first word big, the qualifier (INDIVIDUAL, ECO PRO, CONTROL) smaller beside it;
         // the chequered flag gives up its room when the pair needs it
         {
@@ -458,7 +470,8 @@ class DcCluster {
             const name = cut < 0 ? mode : mode.slice(0, cut), sub = cut < 0 ? "" : mode.slice(cut + 1);
             const GAP = 12, wide = T.measure(name, 'dc_mode') + (sub ? GAP + T.measure(sub, 'dc_lab') : 0) > M.text.w;
             const fx = M.flag.x - 4, bx = wide ? fx : M.text.x, bw = M.text.x + M.text.w - bx;
-            this._slot('left', 'mode', [fx, M.flag.y - 4, M.text.x + M.text.w - fx, M.text.y + M.text.h - (M.flag.y - 4)], mode, (sf, x, y) => {
+            if (low) this._slot('left', 'mode', this._modeRect(0), '', () => {});
+            this._slot('left', low ? 'modeLow' : 'mode', this._modeRect(low ? M.low : 0), mode, (sf, x, y) => {
                 if (!wide) T.flag(sf, x + 4, y + 4, M.flag.w, M.flag.h, WHITE);
                 const tx = x + (bx - fx), ty = y + (M.text.y - (M.flag.y - 4));
                 const w1 = sf.text(name, tx, ty, { font: 'dc_mode', color: WHITE });
@@ -466,7 +479,7 @@ class DcCluster {
             });
         }
 
-        this._nowPlaying(s);
+        this._mapWatch();
 
         // the bottom row: range, coolant, outside temperature
         const rng = isNum(s.rangeKm) ? String(Math.round(this._dist(s.rangeKm))) : '--';
@@ -515,8 +528,24 @@ class DcCluster {
         return [lx, g.textY, g.r - lx, g.textH];
     }
 
-    /** The album tile for the song now, w x w, made once per album and size. */
+    /** The drive mode badge's flag and text (panel px), `down` px lower. */
+    _modeRect(down) {
+        const M = G.MODE, x = M.flag.x - 4, y = M.flag.y - 4;
+        return [x, y + down, M.text.x + M.text.w - x, M.text.y + M.text.h - y];
+    }
+
+    /** What decides the look of the song's album tile: the cover's file, 'wait' for one still to come, else the album's name. */
+    _artKey(m) {
+        const c = this.data.covers.key();
+        return c === 'wait' || (c && this.data.covers.tile(G.NP_CARD.art)) ? c : 'own ' + artKey(m);
+    }
+
+    /** The album tile for the song now, w x w: its cover; a dark tile while that may still come; else the theme's own, made
+     *  once per album and size. */
     _art(m, w) {
+        const cover = this.data.covers.tile(w);
+        if (cover) return cover;
+        if (this.data.covers.key() === 'wait') return blankTile(w);
         const key = artKey(m) + '|' + w;
         if (!this.artCache || this.artCache.key !== key) this.artCache = { key, px: paintArt(w, m, w > 150 ? 'dc_np_title' : 'dc_np_small') };
         return this.artCache.px;
@@ -524,25 +553,29 @@ class DcCluster {
 
     /**
      * Now playing. A map up (Waze's or BMW's): a card at its bottom left (G.NP_CARD; its plate drawn by the backdrop, u_map.y), the album
-     * tile, the title, the artist and a thin progress line with the times. The map off: large in the map's place (G.MEDIA).
+     * cover, the title, the artist and a thin progress line with the times. The map off: large in the map's place (G.MEDIA).
+     * Returns true when any of it was drawn or cleared.
      */
     _nowPlaying(s) {
-        const m = s.media, card = !!m && this._mapShown(), big = !!m && !this._mapShown();
-        this._mapUniforms(card);
+        const m = s.media, card = !!m && this._mapShown(), big = !!m && !this._mapShown(), art = m ? this._artKey(m) : '';
+        let drew = false;
+        const slot = (key, rect, content, paint) => { const d = this._slot('left', key, rect, content, paint); drew = drew || d; return d; };
+        this._mapUniforms(card, !m);
         const p = m && isNum(m.elapsed) && m.total > 0 ? Math.min(1, m.elapsed / m.total) : -1;
         const times = p < 0 ? '' : clock(m.elapsed) + '|' + clock(m.total);
 
         // the card over the map
         const C = G.NP_CARD, ax = C.x + C.pad, ay = C.y + C.pad, tx = ax + C.art + 16, tw = C.x + C.w - 16 - tx;
         const ct = card ? T.fit(T.ascii(m.title), 'dc_np_small', tw) : '', ca = card ? T.fit(T.ascii(m.artist), 'dc_np_mini', tw) : '';
-        this._slot('left', 'npcard', [C.x, C.y, C.w, C.h], card ? artKey(m) + '|' + ct + '|' + ca : '', (sf, x, y) => {
+        const redrawn = slot('npcard', [C.x, C.y, C.w, C.h], card ? art + '|' + ct + '|' + ca : '', (sf, x, y) => {
             if (!card) return;
             sf.blit(this._art(m, C.art), x + C.pad, y + C.pad, C.art, C.art);
             sf.text(ct, x + (tx - C.x), y + 10, { font: 'dc_np_small', color: WHITE });
             sf.text(ca, x + (tx - C.x), y + 44, { font: 'dc_np_mini', color: BLUE });
         });
+        if (redrawn) this.slots['left:npcardbar'] = null;        // the card's rect takes the progress line with it
         const cb = C.y + C.h - 22, cbw = tw - 150;               // 150: room for '12:34 / 56:78'
-        this._slot('left', 'npcardbar', [tx, cb - 6, tw, 20], card && p >= 0 ? String(Math.round(p * cbw)) + '|' + times : '', (sf, x, y) => {
+        slot('npcardbar', [tx, cb - 6, tw, 20], card && p >= 0 ? String(Math.round(p * cbw)) + '|' + times : '', (sf, x, y) => {
             if (!card || p < 0) return;
             sf.rect(x, y + 6, cbw, 4, [40, 70, 110, 255]);
             sf.rect(x, y + 6, Math.max(2, p * cbw), 4, [60, 180, 255, 255]);
@@ -554,10 +587,10 @@ class DcCluster {
         const title = big ? T.fit(T.ascii(m.title), 'dc_np_title', mtw) : '';
         const artist = big ? T.fit(T.ascii(m.artist), 'dc_np_small', mtw) : '';
         const album = big && m.album ? T.fit(T.ascii(m.album), 'dc_np_mini', mtw) : '';
-        this._slot('left', 'npart', [md.x, md.y, md.art, md.art], big ? artKey(m) : '', (sf, x, y) => {
+        slot('npart', [md.x, md.y, md.art, md.art], big ? art : '', (sf, x, y) => {
             if (big) sf.blit(this._art(m, md.art), x, y, md.art, md.art);
         });
-        this._slot('left', 'np', [mtx, md.y, mtw, md.barY - 22], big ? title + '|' + artist + '|' + album : '', (sf, x, y) => {
+        slot('np', [mtx, md.y, mtw, md.barY - 22], big ? title + '|' + artist + '|' + album : '', (sf, x, y) => {
             if (!big) return;
             const ox = x;
             sf.text(title, ox, y + md.titleY, { font: 'dc_np_title', color: WHITE });
@@ -565,7 +598,7 @@ class DcCluster {
             if (album) sf.text(album, ox, y + md.artistY + 40, { font: 'dc_np_mini', color: SOFT });
         });
         const bw = md.barW;
-        this._slot('left', 'npbar', [mtx, md.y + md.barY - 16, mtw, 44], big && p >= 0 ? String(Math.round(p * bw)) + '|' + times : '', (sf, x, y) => {
+        slot('npbar', [mtx, md.y + md.barY - 16, mtw, 44], big && p >= 0 ? String(Math.round(p * bw)) + '|' + times : '', (sf, x, y) => {
             if (!big || p < 0) return;
             const by = y + 16;
             sf.rect(x, by, bw, md.barH, [40, 70, 110, 255]);
@@ -573,6 +606,7 @@ class DcCluster {
             sf.circle(x + Math.max(6, p * bw), by + md.barH / 2, 6, WHITE);
             sf.text(clock(m.elapsed) + ' / ' + clock(m.total), x + bw + 16, by - 14, { font: 'dc_np_small', color: SOFT });
         });
+        return drew;
     }
 
     /* ---------------------------------------------------------------- the map */
@@ -583,10 +617,10 @@ class DcCluster {
     _oemMap() { return !this.waze.up && this._mapWanted() && this.settings.get('oemMap') !== false; }
     /** A map of either kind in the window (now playing then goes to its card). */
     _mapShown() { return this._mapUp() || this._oemMap(); }
-    /** The backdrop's map uniforms: Waze's window, the card's plate, BMW's map and its area. */
-    _mapUniforms(card) {
+    /** The backdrop's map uniforms: Waze's window, the card's plate, BMW's map and its area, the drive mode badge's place. */
+    _mapUniforms(card, low) {
         const a = (this.cfg.stockMap || [416, 120, 1088, 480]);
-        this._uniform('plate', 'u_map', [this._mapUp() ? 1 : 0, card ? 1 : 0, this._oemMap() ? 1 : 0, 0]);
+        this._uniform('plate', 'u_map', [this._mapUp() ? 1 : 0, card ? 1 : 0, this._oemMap() ? 1 : 0, low ? G.MODE.low : 0]);
         this._uniform('plate', 'u_oem', [a[0], a[1], a[0] + a[2], a[1] + a[3]]);
     }
 
@@ -613,17 +647,46 @@ class DcCluster {
         } else {
             m = { x: 0, y: 0, w: 64, h: 64, shown: 0, hide: true };
         }
-        const key = JSON.stringify(m);
-        if (key !== this.mapKey) {
+        if (want) m.src_x += this.nudge;                   // a new try: a px beside the last one, so it is another host
+        const key = JSON.stringify(m), waiting = want && Date.now() < this.rehostAt;
+        if (key !== this.mapKey && !waiting) {
+            this.rehostAt = 0;
             if (this.mapKey) this.cr.unhost('panel', 'map');
             this.mapKey = key;
             this.cr.host('panel', 'map', m);
             this.log.info(want ? 'map: hosting Waze\'s map at ' + [M.x, M.y, M.w, M.h].join(',') : 'map: Waze\'s map hidden while the theme covers the cluster');
         }
-        this._mapUniforms(this._mapShown() && !!this.data.snapshot().media);
+        const media = !!this.data.snapshot().media;
+        this._mapUniforms(this._mapShown() && media, !media);
         const oem = this._oemMap();
         if (oem !== this.oemShown) { this.oemShown = oem; this.log.info(oem ? 'map: Waze isn\'t connected, BMW\'s own map shows through' : 'map: BMW\'s own map covered'); }
-        ['np', 'npart', 'npbar', 'npcard', 'npcardbar'].forEach((k) => { this.slots['left:' + k] = null; });   // now playing moves with the map
+        ['np', 'npart', 'npbar', 'npcard', 'npcardbar', 'mode', 'modeLow'].forEach((k) => { this.slots['left:' + k] = null; });   // now playing moves with the map
+    }
+
+    /**
+     * Waze shows its map, wanted in our window, somewhere else (BMW's map slot): it has given up on our host. Let go and
+     * host again, after 3 s, then less and less often. Costs nothing to look at: the map isn't in the window anyway.
+     */
+    _mapWatch() {
+        const t = Date.now(), st = this.waze.st;
+        if (this.rehostAt) {
+            if (t >= this.rehostAt) { this.rehostAt = 0; this._mapState(); }
+            return;
+        }
+        const showing = !!st && st.state === 'showing' && !!st.target;
+        if (!this._mapWanted() || !this.layers || !this.cr.ready || !this.cr.hostLayers || !showing || st.target === 'panel') {
+            this.besideAt = 0;
+            if (showing && st.target === 'panel' && this.rehosts) { this.log.info('map: back in the window after ' + this.rehosts + ' more tr' + (this.rehosts > 1 ? 'ies' : 'y')); this.rehosts = 0; }
+            return;
+        }
+        if (!this.besideAt) this.besideAt = t;
+        if (t - this.besideAt < REHOST_MS[Math.min(this.rehosts, REHOST_MS.length - 1)]) return;
+        this.besideAt = 0;
+        if (++this.rehosts <= 5) this.log.info('map: Waze shows it on "' + st.target + '", not in our window' + (st.reason ? ' (' + st.reason + ')' : '') + (this.hosting ? '; our host: ' + this.hosting : '') + '. Hosting it again');
+        this.cr.unhost('panel', 'map');
+        this.mapKey = null;
+        this.nudge = this.nudge ? 0 : 1;
+        this.rehostAt = t + REHOST_GAP_MS;
     }
 
     _setting(key) {
@@ -665,6 +728,22 @@ class DcCluster {
         const front = isNum(t[0]) ? f(t[0]) : '--', rear = isNum(t[2]) ? f(t[2]) : '--';
         return 'Car targets ' + front + u + ' front, ' + rear + u + ' rear' + (s.demo ? ' (demo)' : '');
     }
+}
+
+/** The album tile while a new song's cover may still come: plain dark blue, its corners round. */
+const blanks = {};
+function blankTile(w) {
+    if (!blanks[w]) {
+        const s = new T.Surface(w, w), r = Math.max(4, Math.round(w * 0.08));
+        for (let y = 0; y < w; y++) {
+            for (let x = 0; x < w; x++) {
+                const qx = Math.abs(x + 0.5 - w / 2) - w / 2 + r, qy = Math.abs(y + 0.5 - w / 2) - w / 2 + r;
+                s.put(x, y, [14, 34, 64, 255], qx > 0 && qy > 0 ? Math.min(1, 0.5 - Math.sqrt(qx * qx + qy * qy) + r) : 1);
+            }
+        }
+        blanks[w] = s.buf;
+    }
+    return blanks[w];
 }
 
 /** A 0..1 reading rounded to 1/200, so a tiny wobble sends no uniform; negatives (no reading) stay -1. */

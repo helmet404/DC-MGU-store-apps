@@ -10,7 +10,7 @@ Two apps for BMW iDrive, installed through the MGU Store from this one repositor
 An instrument cluster theme for BMW iDrive 7, set up for a **330e (G20) plug-in hybrid**. It draws over the whole 1920x720 digital cluster:
 
 - a straight blue rev bar along the top;
-- the Waze map on the left (BMW's own map when Waze isn't connected), with the speed limit sign (UK, European, US or Canadian), the drive mode, and now playing with an album tile;
+- the Waze map on the left (BMW's own map when Waze isn't connected), with the speed limit sign (UK, European, US or Canadian), the drive mode, and now playing with its album cover;
 - the cruise control or speed limiter, your speed and a big gear on the right, beside gauges the BC button cycles: boost and oil temperature, then coolant and oil pressure, then boost, torque and power;
 - a bottom row with range and fuel %, a fuel bar, a car whose tyres turn green or red against the car's target pressure, the battery's charge and electric range (learnt from your own driving), coolant and outside temperature.
 
@@ -67,10 +67,18 @@ Add your repository as a source (`helmet404/DC-MGU-store-apps`, on its branch **
 
 The defaults are set for a tuned 330e: mph, °C and psi, UK speed limit signs, gauge bars for a tuned car (**Gauge bars** has a standard 330e too), red zone from 6,500 rpm, 40 L tank, the Waze map on, plug-in hybrid features on, and tyres red under the car's own target pressure. Change them under **All settings** on DC's page. Every setting and button is listed in [apps/dc/README.md](apps/dc/README.md#settings).
 
+What's new in 1.3:
+
+- The album cover of what plays, over CarPlay, from USB or the radio: the picture iDrive shows itself. The tile in the pictures above is DC's own, for a song without a cover.
+- The song's own title over CarPlay (1.2 showed the album in its place).
+- With nothing playing, or paused, the drive mode moves down to where the music was.
+- The Waze map comes back into the whole window after the phone reconnects. It used to stay in BMW's place in the middle.
+- While BMW's own map shows, its second speed readout no longer shows through beside it.
+
 What's new in 1.2:
 
 - Cruise control, Active Cruise Control (with its distance bars) and the speed limiter, with the set speed.
-- Now playing with an album tile, over the map or in its place.
+- Now playing, over the map or in its place.
 - A third gauge view: boost, torque and power. Torque and power count the engine and the electric motor together (1.2.2).
 - The drive mode above now playing, and the fuel % beside the range.
 - BMW's own map in the window while Waze isn't connected.
@@ -87,7 +95,9 @@ A few things were built from other owners' research and need one look on your ca
 - **Speed limit sign.** The log's first `speed limit event` lines show the car's raw signal.
 - **Cruise control and the speed limiter.** Built from the cluster's display data codes. Each change is logged as `cruise raw: …`, so the log shows what the car sends if one looks wrong.
 - **Torque and power** of the engine and the electric motor together. Flat out in Sport or XtraBoost a standard 330e makes up to 420 Nm and 292 hp, a tuned one what its tuner says: if the gauges go well past your car's figures, the electric motor is counted twice. The log's `electric motor:` line says whether the motor's own unit answers or it is estimated from the battery, and the `power raw:` lines show each part.
-- **BMW's own map** (when Waze isn't connected) shows through where the KOMBI puts its map. If it sits offset, change `config.stockMap` in `apps/dc/app.json`.
+- **The album cover.** Each new one is logged as `cover: cover_….jpg, 600x337 jpeg, shown 0.8 s after the song began`; a song without one as `cover: none for this song (…)`, with the reason.
+- **The Waze map after a phone reconnect.** The log says `map: Waze shows it on "map", not in our window` and then `map: back in the window after 1 more try`. If the second line never comes, the first one carries Waze's reason.
+- **BMW's own map** (when Waze isn't connected) shows through the right part of its place on the cluster; the left part, with BMW's own speed, is covered. To move the edge, change `config.stockMap` in `apps/dc/app.json`.
 - **Electric range** starts at 22 mi on a full charge and learns from your engine-off driving. The log's `electric range:` lines show what it has learnt.
 - **Oil pressure** reads "--" until its engine-unit IDs are known. They go in `config.dme.oilP` in `apps/dc/app.json`.
 

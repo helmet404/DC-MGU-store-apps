@@ -114,9 +114,12 @@ const LIMIT = { x: 150, y: 168, w: 90, h: 112 };
 /**
  * Now playing, with its album tile (dc_art.js). While the map is off: large, in the map's place (MEDIA). While the map
  * shows: a card at the map's bottom left, under the drive mode badge (NP_CARD; its plate is drawn by the backdrop).
+ * While nothing plays the badge moves down into the card's place (MODE.low).
  */
 const MEDIA = { x: 290, y: 172, w: 830, art: 220, tx: 254, titleY: 40, artistY: 100, barY: 196, barW: 400, barH: 6 };   // ends by y 400, above the badge
 const NP_CARD = { x: 72, y: 484, w: 640, h: 108, art: 92, pad: 8, r: 12 };
+/** How far down the drive mode badge sits while nothing plays: on the card's bottom line, in its place. */
+MODE.low = NP_CARD.y + NP_CARD.h - MODE.y1;
 
 /** The lines under the map and the block. */
 const LINES = { y: 610, mapR: 1128, blockL: 1150, blockR: 1866, low: 648 };

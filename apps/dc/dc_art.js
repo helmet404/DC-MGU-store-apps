@@ -1,12 +1,10 @@
 'use strict';
 /**
- * dc_art.js - now playing's album tile.
+ * dc_art.js - the theme's own album tile, for a song without a cover.
  *
- * The car sends no album picture an app can read: HmiMediaState gives the player's lines (title, artist, album) and its
- * progress, and only a number (CoverArtId) for a track's cover in its track list, with no way to fetch the picture
- * (the catalog's types, as other owners' apps print them). So the tile is made here, one per album: two colours picked
- * from the album's (else the artist's) name, a record's grooves, and the name's first letter. The same album always
- * gets the same tile, so it reads as that album's cover.
+ * The cover itself comes from the file the head unit writes (dc_cover.js). When there is none for the song (or it can't be
+ * read), the tile is made here, one per album: two colours picked from the album's (else the artist's) name, a record's
+ * grooves, and the name's first letter. The same album always gets the same tile, so it reads as that album's cover.
  *
  *   const px = paintArt(size, { album, artist, title }, font)   // size x size RGBA, rounded corners
  *

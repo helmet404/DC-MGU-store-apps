@@ -16,7 +16,8 @@
  *   - EnvironmentalInformation ExteriorTemperature: raw x 0.5 - 40 °C, 255 none;
  *   - FES statusSwitchDriveDynamicSport2.displayBoostPressure (0.01 bar, 255 none) and statusFESVehicleDynamicSwitchHMI
  *     (the drive mode); MDrive for M cars, whose FES stays on Comfort (their mode comes from M Setup's engine mode);
- *   - HmiMediaState (front screen, instance HMI_CID): now playing;
+ *   - HmiMediaState (front screen, instance HMI_CID) and the phone's own MediaPlayer (CarPlayMedia): now playing, put together
+ *     by dc_media.js; its album cover comes from the head unit's files (dc_cover.js);
  *   - de.bmw.body.Light: the BC button on the left stalk (shared/bc_button.js);
  *   - VehicleCondition: the switch-off guard (shared/vehicle_state.js);
  *   - de.bmw.dass.TrafficSignRecognition: the speed limit the car's own Speed Limit Info shows (dc_sign.js);
@@ -40,6 +41,8 @@ const Car = require('./kit/car');
 const { BcButton, LIGHT_IF } = require('./bc_button');
 const VehicleState = require('./vehicle_state');
 const { LimitSign, IFACE: LIMIT_IF, EVENT: LIMIT_EVENT } = require('./dc_sign');
+const { Media } = require('./dc_media');
+const { Covers } = require('./dc_cover');
 
 const isNum = (v) => typeof v === 'number' && isFinite(v);
 const CORNERS = ['FL', 'FR', 'RL', 'RR'];
@@ -49,6 +52,7 @@ const SPEED_UNITS = { 1: 'KILOMETER', 2: 'MEILEN' };
 const PRESS_TO_BAR = { BAR: 1, KPA: 0.01, PSI: 1 / 14.5038 };
 const unitName = (map, v) => map[v] || (Object.keys(map).map((k) => map[k]).indexOf(v) >= 0 ? v : null);
 const MEDIA_IF = 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState';
+const PLAYER_IF = 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer';
 const TPMS_IF = 'de.bmw.infotainment.vehicle.TPMS';
 
 /* The target pressure: a name with a target word and "pressure" in it, never a reading ("actual"). */
@@ -93,7 +97,6 @@ function targetNames(log) {
     log.info('tyre targets: the TPMS description names ' + (out.length ? out.join(', ') : 'no target pressure'));
     return out;
 }
-const MEDIA_TYPES = { 1: 'ARTIST', 2: 'ALBUM', 3: 'TITLE' };
 
 const FRESH_MS = 3000;                                    // a boost reading older than this is not used
 const HV_SOC = { ecu: 0x07, did: 'DDBC', bytes: 2, at: 0, factor: 0.1, offset: 0, min: 0, max: 100, timeoutMs: 1000 };
@@ -245,9 +248,10 @@ class DcData {
         this.motor = null; this.motorAt = 0; this.motorBad = false; this.motorOff = 0;
         this.mode = null; this.fesWorks = false; this.mDrive = false; this.modeRaw = null;
         this.program = null;
-        this.media = { title: '', artist: '', album: '', elapsed: 0, total: 0, at: 0, moved: 0 };
+        this.covers = new Covers(this.log);
+        this.media = new Media(this.log, (song) => this.covers.set(song));
+        this.playerWas = false;
         this.cruise = null; this.cruiseKey = ''; this.cruiseLogged = 0; this.cruiseRawLogged = 0;
-        this.mediaLogged = 0;
         this.wants = { boost: false, oilP: false, hv: false, power: false };   // what the theme shows now (dc_cluster.js sets it)
         // evrange2.json: 1.1.x's evrange.json learnt far too many km per % (see _evLearn), so it is not read
         this.evFile = path.join(ctx.dataDir || '.', 'evrange2.json');
@@ -329,8 +333,16 @@ class DcData {
         // now playing: added last, so the one-at-a-time SOME/IP setup reaches every vehicle signal before it
         extra[MEDIA_IF] = {
             $instance: 'HMI_CID',
-            playerMetadata: (v) => this._media('meta', v),
-            trackProgress: (v) => this._media('progress', v),
+            playerMetadata: (v) => this.media.feed('meta', v),
+            mainMenuMetadata: (v) => this.media.feed('menu', v),
+            trackProgress: (v) => this.media.feed('progress', v),
+        };
+        // the phone's player over CarPlay: the song's title (the lines above name only artist and album), playing or paused
+        extra[PLAYER_IF] = {
+            $instance: 'CarPlayMedia',
+            currentItemMetadata: (v) => this.media.feed('item', v),
+            playerState: (v) => this.media.feed('state', v),
+            currentItemTime: (v) => this.media.feed('time', v),
         };
         // the target pressures' own fields, by the names the car's TPMS description gives (statusTyrePressure is watched already)
         targetNames(this.log).filter((n) => /^status/.test(n) && !extra[TPMS_IF][n]).forEach((n) => {
@@ -341,10 +353,11 @@ class DcData {
         this.car.onSample(() => {}, () => { this.evLast = null; });
     }
 
-    start() { this._startDiag(); }
+    start() { this._startDiag(); this.covers.start(); }
 
     stop() {
         clearInterval(this.diagTimer);
+        this.covers.stop();
         this.vstate.stop();
     }
 
@@ -373,7 +386,7 @@ class DcData {
             tyreTargets: CORNERS.map((k) => this._tyreBar(this.tyreTargetRaw[k])),
             ambient: this.ambient,
             mode: this.mode,
-            media: this.media.title ? { title: this.media.title, artist: this.media.artist, album: this.media.album, elapsed: this._elapsed(), total: this.media.total } : null,
+            media: this._nowPlaying(),                   // null while nothing plays, or it is paused
             torque: isNum(d.torque) ? d.torque : null,
             battKw: isNum(this.battKw) && now - this.battKwAt < HVP_STALE_MS ? this.battKw : null,
             motor: this.motor && !this.motorBad && now - this.motorAt < HVP_STALE_MS ? this.motor : null,
@@ -503,44 +516,12 @@ class DcData {
         this.cruise = c;
     }
 
-    _media(kind, v) {
-        if (!v || typeof v !== 'object') return;
-        if (v.sink !== undefined && v.sink !== 0 && v.sink !== 'FRONT') return;
-        const m = this.media;
-        if (++this.mediaLogged <= 6) this.log.info('media ' + kind + ': ' + JSON.stringify(v).slice(0, 300));
-        if (kind === 'meta') {
-            const text = (x) => String(x === undefined || x === null ? '' : x).trim();
-            const type = (x) => MEDIA_TYPES[x] || String(x || '').toUpperCase();
-            const lines = [[text(v.firstLineText), type(v.firstLineType)], [text(v.secondLineText), type(v.secondLineType)]];
-            let title = '', artist = '', album = '';
-            lines.forEach((l) => {
-                if (!l[0]) return;
-                if (l[1] === 'TITLE' && !title) title = l[0];
-                else if (l[1] === 'ARTIST' && !artist) artist = l[0];
-                else if (l[1] === 'ALBUM' && !album) album = l[0];
-            });
-            if (!title) title = (lines.find((l) => l[0] && l[1] !== 'ARTIST' && l[0] !== artist) || [''])[0];
-            if (!artist) artist = (lines.find((l) => l[0] && l[0] !== title && l[0] !== album) || [''])[0];
-            if (!title && v.threeRowText) {
-                const rows = String(v.threeRowText).split(/[\r\n]+/).map(text).filter(Boolean);
-                title = rows[0] || ''; artist = rows[1] || '';
-            }
-            if (title !== m.title || artist !== m.artist) { m.elapsed = 0; m.total = 0; m.moved = 0; }
-            m.title = title; m.artist = artist; m.album = album;
-        } else {
-            const e = Number(v.elapsed), t = Number(v.total);
-            if (!isFinite(e) || !isFinite(t) || v.hasProgress === false) { m.total = 0; return; }
-            const k = t > 10800 ? 1000 : 1;                     // a total that big is in ms
-            if (e / k !== m.elapsed) m.moved = Date.now();
-            m.elapsed = e / k; m.total = t / k; m.at = Date.now();
-        }
-    }
-
-    _elapsed() {
-        const m = this.media;
-        if (!m.total) return null;
-        const run = Date.now() - m.moved < 2500 ? (Date.now() - m.at) / 1000 : 0;
-        return Math.min(m.total, m.elapsed + run);
+    /** What plays (dc_media.js), without the phone's part once its player is gone. */
+    _nowPlaying() {
+        const sub = (this.car.subs || []).find((x) => x.iface === PLAYER_IF), on = !!(sub && sub.available);
+        if (this.playerWas && !on) this.media.phoneGone();
+        this.playerWas = on;
+        return this.media.now();
     }
 
     /** Revs per km/h of the gearbox's input (the motor's speed) in a gear: as the kit learnt it from this car's own driving

@@ -17,10 +17,10 @@ A straight blue rev bar along the top that lights up to your revs, the Waze map 
 | Where | What | Source |
 |---|---|---|
 | Top | Rev bar, 0 to 8000 rpm. The red zone starts at the **Redline** setting. The whole bar flashes red from the shift point (**Shift flash before the redline**). | CDS engine speed |
-| Left | Waze's map, hosted in the theme (on by default: **Show Waze map on the left**). Needs robertnisipeanu's waze-on-cluster 0.14.5+ and a cluster-render after 0.8.1 on the car. While Waze isn't connected, the window turns see-through where it meets the KOMBI's own map slot (`config.stockMap`, x 416–1504, y 120–600), so BMW's own map shows there when the car puts it in the cluster (**BMW's own map when Waze isn't connected**). | waze-on-cluster status |
-| Now playing | Title, artist, a progress line and an album tile: a card at the map's bottom left, or large in the map's place while the map is off. The car gives apps no cover art, so the tile is made from the album's name (its own colours and a record), the same every time for one album. | HmiMediaState |
+| Left | Waze's map, hosted in the theme (on by default: **Show Waze map on the left**). Needs robertnisipeanu's waze-on-cluster 0.14.5+ and a cluster-render after 0.8.1 on the car. While Waze isn't connected, the window turns see-through over the KOMBI's own map slot, right of BMW's own speed readout (`config.stockMap`, x 700–1504, y 120–600), so BMW's own map shows there when the car puts it in the cluster (**BMW's own map when Waze isn't connected**). When Waze shows its map in BMW's slot although DC hosts it (after a phone reconnect), DC lets go and hosts it again: after 3 s, then after 10, 30 and every 60 s. | waze-on-cluster status |
+| Now playing | Title, artist, a progress line and the album cover: a card at the map's bottom left, or large in the map's place while the map is off. The cover is the file the head unit writes for its own screen (`/var/cache/mediaramdisk/covers`, JPEG or PNG); a song without one gets a tile made from the album's name (its own colours and a record), the same every time for one album. Gone 3 s after the music is paused or stops. | HmiMediaState, the phone's MediaPlayer (CarPlay) |
 | Map, top left | The speed limit the car's own Speed Limit Info shows, in the **Speed limit signs** style: UK (round, red ring; the national speed limit sign when a limit ends), European (round; the end-of-limits sign), US (SPEED LIMIT in mph) or Canadian (MAXIMUM). | TrafficSignRecognition |
-| Above now playing | The drive mode, set for the 330e: HYBRID, HYBRID eco pro, ELECTRIC, ELECTRIC individual, SPORT, SPORT individual, XTRABOOST, BATTERY control (the qualifier in smaller type). Other cars show their own (COMFORT, ECO PRO…). | FES, MDrive |
+| Above now playing (in its place while nothing plays) | The drive mode, set for the 330e: HYBRID, HYBRID eco pro, ELECTRIC, ELECTRIC individual, SPORT, SPORT individual, XTRABOOST, BATTERY control (the qualifier in smaller type). Other cars show their own (COMFORT, ECO PRO…). | FES, MDrive |
 | Right, top | Cruise control (DCC, green while it holds the set speed), Active Cruise Control with its distance bars, or the speed limiter (amber when you are over it, grey in standby), with the set speed. The KOMBI's warning-light box at the top right (the parking brake's red (P)) is left clear: the frame steps round it. | DisplayDataServer (the cluster's own display data) |
 | Right | Speed with its unit beside it, the big gear (P, R, N, or the gear number), the gauges. | Vehicle2, gearbox, cluster gear for manuals |
 | Gauges | BC button on the left stalk (or **Next gauges** on the center screen) cycles: boost / oil temp → water temp / oil pressure → boost / torque / power (the last two for the engine and the electric motor together). A value past its warning turns red. | FES boost and torque, engine, electric motor and battery units (read-only diagnostics) |
@@ -90,7 +90,10 @@ DC's page shows whether the theme is drawing on the cluster, the map's state, li
 | `dc_text.js` | Text and icons rasterised into RGBA buffers from the baked fonts in `assets/fonts/`. |
 | `dc_data.js` | All readings in SI units, with demo values while no car answers. |
 | `dc_sign.js` | The speed limit: decodes TrafficSignRecognition and paints the UK, European, US or Canadian sign. |
-| `dc_art.js` | The album tile made from the album's name. |
+| `dc_media.js` | What plays: puts iDrive's lines and the phone's player together, playing or paused. |
+| `dc_cover.js` | Which cover file is the song's (by when it was written), read and decoded off the drawing's path. |
+| `dc_image.js` | Reads a JPEG (baseline or progressive) or PNG in plain JavaScript, in 5 ms slices. |
+| `dc_art.js` | The album tile made from the album's name, for a song without a cover. |
 | `dc_cluster.js` | The eight cluster-render layers, per-slot text updates (only changed rectangles are sent), the map host, the BC view, the switch-off guard. |
 | `dc_page.js` | The center screen: status, a strip of live readings, Next gauges, All settings. |
 
@@ -106,7 +109,7 @@ uv run --no-project --with pillow python tools/bake_fonts.py dc   # after changi
 python3 kit/tools/build.py dc                             # build into dist/
 ```
 
-To test the map window on the bench, run `node bench/fake-waze.js bench/.data/waze --state showing --target panel` and start the bench with `WAZE_STATUS=$PWD/bench/.data/waze/status.json`.
+To test the map window on the bench, run `node bench/fake-waze.js bench/.data/waze --state showing --target panel` and start the bench with `WAZE_STATUS=$PWD/bench/.data/waze/status.json`. For an album cover, put a picture in a folder and start the bench with `DC_COVERS=<that folder>`; `bench/README.md` lists the media fields of a POST to `/signals`.
 
 ## Known gaps
 
@@ -114,5 +117,6 @@ To test the map window on the bench, run `node bench/fake-waze.js bench/.data/wa
 - On the bench, the battery reads `--` with manual signals (the bench can't answer the battery unit's diagnostic read); demo data shows 64 %.
 - Cruise control: the car sends the set speed in its own display unit, and DC converts it when its speedometer is set to the other one. `cruise raw:` and `car units:` lines in the log show what the car sends, for the first drive.
 - Torque and power: a standard 330e makes at most 420 Nm and 292 hp, a tuned one what its tuner says. If the gauges go well past your car's own figures flat out, its engine torque signal already includes the electric motor and it is counted twice. The log's `power raw:` lines show every part.
-- BMW's own map: where the KOMBI puts its map slot (centred, 1088x480) is not measured on a car yet. If the map shows offset, change `config.stockMap` in `app.json`.
+- BMW's own map: the KOMBI draws its own speed, a line and a speed sign over its map slot's left part (measured on photos of one G20 330e: up to x 697), so the window starts at x 700. On a car that puts them elsewhere, change `config.stockMap` in `app.json`.
+- Album covers over Android Auto: another owner's car writes none to the folder, so the made-up tile shows.
 - No licence check: this app runs on any car.

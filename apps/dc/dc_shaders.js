@@ -71,7 +71,7 @@ function plate() {
     return `// DC's backdrop (dc_shaders.js plate): see the file's header.
 ${COMMON}
 uniform vec4 u_map;      // 1 while Waze's map shows in its window, 1 while the now playing card shows over it,
-                         // 1 while BMW's own map shows through it (Waze not connected), 0
+                         // 1 while BMW's own map shows through it (Waze not connected), px the drive mode badge sits lower
 uniform vec4 u_oem;      // BMW's map area on the panel (the KOMBI's map slot): x0, y0, x1, y1
 uniform vec4 u_cfg;      // the red zone's start (thousands), 1 for the three-row gauges, 0, 0
 
@@ -157,8 +157,10 @@ void main() {
     }
 
     // the drive mode badge: dark inside, its rim blue on the left fading to red on the right
-    if (p.y > ${f(M.y0 - 20)} && p.y < ${f(M.y1 + 20)} && p.x > ${f(M.l - 60)} && p.x < ${f(M.r + 40)}) {
-        float d = dMode(p);
+    // (u_map.w px lower while nothing plays: in the now playing card's place)
+    float my = p.y - u_map.w;
+    if (my > ${f(M.y0 - 20)} && my < ${f(M.y1 + 20)} && p.x > ${f(M.l - 60)} && p.x < ${f(M.r + 40)}) {
+        float d = dMode(vec2(p.x, my));
         float t = smoothstep(${f(M.l + (M.r - M.l) * 0.45)}, ${f(M.r)}, p.x);
         vec3 rim = mix(${CYAN}, ${RED}, t);
         over(c, a, mix(vec3(0.0, 0.03, 0.08), vec3(0.08, 0.0, 0.03), t), fill(d));

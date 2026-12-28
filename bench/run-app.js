@@ -121,8 +121,6 @@ setInterval(() => {
     // an M car's M Setup engine mode (issue #8), only when the POST carries `mEngine` (1 / 'KOMFORT', 2 / 'SPORT', 3 / 'SPORT_PLUS')
     if (manual.mEngine !== undefined && manual.mEngine !== null) hu.feed('de.bmw.infotainment.misc.MDrive', 'controlDisplayMSystems', { controlDisplayEngineMode: manual.mEngine });
     hu.feed('de.bmw.infotainment.misc.MDrive', 'dataDisplayGearbox', { displayProgramGearbox: manual.program === 'S' ? 'S_MINUS_PROGRAMM' : manual.program === 'M' ? 'M_MINUS_PROGRAMM' : 'D_PROGRAMM' });
-    // now playing (HmiMediaState, as the head unit sends it), only when the POST carries `mediaTitle`;
-    // mediaElapsed / mediaTotal in seconds, sent as ms
     // the BC button on the left stalk (de.bmw.body.Light, shared/bc_button.js): `bc` is the stalk number the car sends
     // (64 while BC is held, 0 let go), only when the POST carries it
     if (typeof manual.bc === 'number') {
@@ -136,11 +134,19 @@ setInterval(() => {
             nextClassLimitSpeed: 254, unitOfMeasurementSpeedLimit: manual.limitUnit === 'kmh' ? 0 : 1, presentWithdrawalLimitSpeed: 1, controlSLIWarning: 0 });
     }
     if (typeof manual.mediaTitle === 'string') {
-        const MS = 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState';
-        hu.feed(MS, 'playerMetadata', { sink: 'FRONT', menuEntry: 1, trackId: 7, uiType: 'TWO_LINES', firstLineText: manual.mediaTitle,
-            firstLineType: 'TITLE', secondLineText: String(manual.mediaArtist || ''), secondLineType: 'ARTIST', threeRowText: '' });
+        // as a G20 330e sends a CarPlay song: iDrive's lines name only the artist and the album; the title, playing or paused
+        // (`mediaPaused`) and the cover's file (`mediaCover`; the folder is DC_COVERS) come from the phone's own player
+        const MS = 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState', MP = 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer';
+        const artist = String(manual.mediaArtist || ''), album = String(manual.mediaAlbum || ''), key = (k, v) => ({ key: k, value: { stringValue: v } });
+        hu.feed(MS, 'playerMetadata', { sink: 'FRONT', menuEntry: 1, trackId: 7, uiType: 'TWO_LINES', firstLineText: artist,
+            firstLineType: 'ARTIST', secondLineText: album, secondLineType: 'ALBUM', threeRowText: '' });
+        hu.feed(MS, 'mainMenuMetadata', { sink: 'FRONT', firstLineText: artist + ' - ' + manual.mediaTitle, secondLineText: '', thirdLineText: '' });
         hu.feed(MS, 'trackProgress', { sink: 'FRONT', menuEntry: 1, trackId: 7, elapsed: Math.round(num('mediaElapsed', 0) * 1000),
             total: Math.round(num('mediaTotal', 0) * 1000), hasProgress: true, isSeekable: true });
+        const item = [key('TITLE', manual.mediaTitle), key('ARTIST', artist), key('ALBUM', album)];
+        if (manual.mediaCover) item.push(key('COVER_FILE', String(manual.mediaCover)));
+        hu.feed(MP, 'currentItemMetadata', item);
+        hu.feed(MP, 'playerState', manual.mediaPaused ? 'PAUSED' : 'PLAYING');
     }
     // tyres (TPMS, the fields the car answers a read with): pressure in 0.1 bar, temperature raw - 40 C; the rear pair a notch higher
     const tp = Math.round(num('tyreP', 2.3) * 10), tt = Math.round(num('tyreT', 24) + 40);

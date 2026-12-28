@@ -12,20 +12,23 @@
  * sent there: that socket belongs to the Waze app's page.
  *
  * What this does (and nothing else):
- *  - reads waze-on-cluster's status file (/run/waze-on-cluster/status.json, 0644, rewritten about once a second:
- *    { state: idle|starting|showing|frozen|error|unsupported, target, reason, ... }) every second;
- *  - says "up" while the map is wanted and showing on the panel, held HOLD_MS through a short drop (a rebuild of
- *    our layers lets go of the host for a moment: without the hold, the map leaving would rebuild us, the rebuild
- *    would bring it back, and round again).
- * Facts from the waze-on-cluster 0.14.10 source (map_feed.cpp, main.cpp, control.cpp), read Nov 23 2026.
+ *  - reads waze-on-cluster's status file (/run/waze-on-cluster/status.json, 0644:
+ *    { state: idle|starting|showing|frozen|error|unsupported, target, reason, ... }) every second. The file is written
+ *    only when its text changes (main.cpp), and while the map stands still that is only with the phone's next frame,
+ *    10 s or more apart: an old file is not a dead service, so it counts for STALE_MS (over the 60 s the service itself
+ *    keeps a map without frames up), and an idle one for ever;
+ *  - says "up" while the map is wanted and showing on the panel, held HOLD_MS through a drop between two reads (longer
+ *    would leave the window open onto BMW's own dials once the phone is gone).
+ * Facts from the waze-on-cluster 0.14.10 and 0.21.6 sources (map_feed.cpp, main.cpp, control.cpp), read Nov 23 and
+ * Dec 28 2026.
  * Plain Node 8 (the car's 8.16.2).
  */
 const fs = require('fs');
 
 const STATUS_PATH = '/run/waze-on-cluster/status.json';
 const POLL_MS = 1000;
-const STALE_MS = 10000;          // a status file older than this: the service isn't running
-const HOLD_MS = 5000;            // "up" stays on this long through a drop of the map
+const STALE_MS = 75000;          // a status file older than this (and not idle): the service isn't running
+const HOLD_MS = 1000;            // "up" stays on this long through a drop of the map
 
 class Waze {
     /**
@@ -83,7 +86,8 @@ class Waze {
 
     _poll() {
         fs.stat(this.statusPath, (err, st) => {
-            if (err || Date.now() - st.mtime.getTime() > STALE_MS) return this._update(null);
+            if (err) return this._update(null);
+            const old = Date.now() - st.mtime.getTime() > STALE_MS;
             fs.readFile(this.statusPath, 'utf8', (e, txt) => {
                 let s = null;
                 try {
@@ -92,7 +96,7 @@ class Waze {
                         s = { state: String(j.state || ''), target: j.target == null ? null : String(j.target), reason: j.reason ? String(j.reason) : '' };
                     }
                 } catch (x) { s = null; }
-                this._update(s);
+                this._update(s && old && s.state !== 'idle' ? null : s);
             });
         });
     }
