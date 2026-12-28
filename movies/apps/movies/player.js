@@ -167,8 +167,8 @@ function frameRate(v, cap) {
     return cap;
 }
 
-/** The speed asked for, within what the sound can be stretched by. */
-function speedOf(o) { const r = Number(o.speed); return r >= 0.5 && r <= 2 ? r : 1; }
+/** The speed asked for: 1.5 at most (at 2 the unit would have to decode twice as fast). */
+function speedOf(o) { const r = Number(o.speed); return r >= 0.5 ? Math.min(r, 1.5) : 1; }
 
 /** Volume: S16 samples times g, clipped (g 1: passed through). */
 function gainStream(get) {
@@ -196,7 +196,7 @@ class Player extends EventEmitter {
     /**
      * o: { bin (folder of the binaries, '' for the PATH), log, frames (mgvf FrameFile), audio (AudioOut),
      *      opts() -> { maxRes, maxFps, fast, threads, deint, device ({ dev, outch } or null), bufMs, shift (s), night, volume (0..2),
-     *      speed (0.5..2) } }
+     *      speed (0.5..1.5) } }
      */
     constructor(o) {
         super();

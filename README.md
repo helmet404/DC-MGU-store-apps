@@ -84,7 +84,7 @@ Uninstall **DC cluster themes** from the Store. The stock cluster comes back.
 
 ## Movies
 
-Plays films from a USB stick on the center screen (MKV, MP4, MOV, AVI, WebM, MPG and more, decoded with FFmpeg), with folders, resume, speed (0.5x to 2x), sound tracks and subtitles. By default films also play while the car moves, for passengers; Settings: While driving changes that. What it does and how: [movies/apps/movies/README.md](movies/apps/movies/README.md).
+Plays films from a USB stick on the center screen (MKV, MP4, MOV, AVI, WebM, MPG and more, decoded with FFmpeg), with folders, resume, speed (0.5x to 1.5x), sound tracks and subtitles. By default films also play while the car moves, for passengers; Settings: While driving changes that. What it does and how: [movies/apps/movies/README.md](movies/apps/movies/README.md).
 
 **Install.** Add this repository as a source in the Store as for DC, then install **Movies**. The Store first installs what it needs:
 

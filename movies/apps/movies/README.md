@@ -16,7 +16,7 @@ By helmet404. A film player for the head unit: plug a USB stick into the car and
   name, size, codec and frame rate. Paused, they stay until the picture is tapped.
 - **Resume**: a film opens where it stopped (`data/resume.json`, the last 400 films); once played to the
   end, it starts from the beginning. With *Then play the next film in the folder* it goes on to the next.
-- **Speed**: 0.5x, 1x, 1.5x or 2x, with the *Speed* button (each press the next one) or in Settings; the voices
+- **Speed**: 0.5x, 1x or 1.5x, with the *Speed* button (each press the next one) or in Settings; the voices
   keep their pitch. It stays for the next films until it is changed. Over 1x the film is decoded that much faster,
   so a film the unit just manages at 1x may fall behind.
 - **While driving** (above 3 km/h), by default (since 1.2.0): the film plays on, picture and sound, for the

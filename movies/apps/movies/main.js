@@ -8,7 +8,7 @@
  * Player  the film as large as the screen under the header allows. Its controls lie over its bottom and go away 3 s
  *         after the last touch while it plays (a tap or a turn of the controller brings them back, a tap on the
  *         picture sends them off): play / pause, 30 s back and on, the film before and after in its folder, the
- *         seek bar (tap or drag), the speed (0.5x to 2x), the sound track, subtitles, volume.
+ *         seek bar (tap or drag), the speed (0.5x to 1.5x), the sound track, subtitles, volume.
  *
  * Decoding is FFmpeg (bin/ffmpeg, bin/ffprobe: built by third_party/ffmpeg/build.sh, LGPL; player.js): its frames go
  * to a frame file the GPU renderer shows itself (kit runtime ctx.video, renderer protocol "Video"), its sound through
@@ -33,7 +33,7 @@ const { Player, prepareBins } = require('./player');
 const W = 1600, H = 520, VID = 1;
 const ROW_H = 48, STRIDE = 54;
 const HIDE_MS = 3000;            // the player's controls: gone this long after the last touch or turn while a film plays
-const SPEEDS = ['0.5', '1', '1.5', '2'];          // the setting's values (app.json)
+const SPEEDS = ['0.5', '1', '1.5'];          // the setting's values (app.json)
 const LIT = { literal: true };
 const LITB = { literal: true, font: 'bold' };
 
